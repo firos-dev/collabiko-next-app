@@ -1,9 +1,19 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleLogin } from '@react-oauth/google';
-import { Mail, Lock, User, Eye, EyeOff, ArrowRight, Sparkles, Users, Building2, Check, Instagram, Music, Camera, Star, TrendingUp, Briefcase, Target, FileText, BarChart3, Handshake } from 'lucide-react';
+import { Mail, Lock, User, Eye, EyeOff, ArrowRight, Sparkles, Building2 } from 'lucide-react';
+import logo from '../assets/Logo.png';
+import influencerAuthImg from '../assets/influencerAuth.jpg';
+import brandAuthImg from '../assets/brandAuth.jpg';
 import { registerInfluencerOrBrand, googleLogin, login } from '../src/api/auth';
-import { setToken, setUserType as setStoredUserType, INTENDED_PATH_KEY } from '../src/api/auth-storage';
+import {
+  setToken,
+  setUserType as setStoredUserType,
+  setRoleMismatchNotice,
+  popSessionExpiredNotice,
+  popSessionExpiredRestorePath,
+  clearSessionExpiredRestorePath,
+} from '../src/api/auth-storage';
 import { getAccess, dashboardForUserType } from '../src/routing';
 import { ApiError } from '../src/api/http';
 
@@ -16,12 +26,6 @@ function extractToken(res: unknown): string | undefined {
 type UserType = 'influencer' | 'brand';
 type AuthMode = 'login' | 'register';
 
-function safeSessionGet(key: string): string | null {
-  try { return sessionStorage.getItem(key); } catch { return null; }
-}
-function safeSessionRemove(key: string): void {
-  try { sessionStorage.removeItem(key); } catch { /* ignore */ }
-}
 
 export function AuthPage() {
   const [authMode, setAuthMode] = useState<AuthMode>('login');
@@ -29,8 +33,25 @@ export function AuthPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(() => popSessionExpiredNotice());
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    const expiredNotice = popSessionExpiredNotice();
+    if (expiredNotice) {
+      setSubmitError(expiredNotice);
+    } else {
+      // Normal visit to /auth: clear any stale restore path so regular logins always go to dashboard home
+      clearSessionExpiredRestorePath();
+    }
+
+    const checkExpired = () => {
+      const msg = popSessionExpiredNotice();
+      if (msg) setSubmitError(msg);
+    };
+    window.addEventListener('popstate', checkExpired);
+    return () => window.removeEventListener('popstate', checkExpired);
+  }, []);
 
   const [formData, setFormData] = useState({
     firstName: '',
@@ -47,22 +68,22 @@ export function AuthPage() {
     // Write to localStorage BEFORE dispatching popstate so resolveRoute sees the correct userType
     setStoredUserType(type);
 
-    const intendedPath = safeSessionGet(INTENDED_PATH_KEY);
-    safeSessionRemove(INTENDED_PATH_KEY); // always clear immediately
+    // If redirected due to idle token expiration while working, restore user to that exact page
+    const restorePath = popSessionExpiredRestorePath();
 
-    if (intendedPath !== null) {
-      const access = getAccess(intendedPath);
+    if (restorePath) {
+      const access = getAccess(restorePath);
       if (
         (type === 'brand' && access === 'brand-only') ||
         (type === 'influencer' && access === 'influencer-only')
       ) {
-        window.history.pushState({}, '', intendedPath);
+        window.history.pushState({}, '', restorePath);
         window.dispatchEvent(new PopStateEvent('popstate'));
         return;
       }
-      // Intended path doesn't match user type (stale value) — fall through to default
     }
 
+    // Default for all normal logins: Always navigate to the Dashboard Home page!
     const defaultPath = dashboardForUserType(type);
     window.history.pushState({}, '', defaultPath);
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -103,6 +124,17 @@ export function AuthPage() {
             backendUserType === 'brand' || backendUserType === 'influencer'
               ? backendUserType
               : userType;
+
+          if (
+            (backendUserType === 'brand' || backendUserType === 'influencer') &&
+            backendUserType !== userType
+          ) {
+            setRoleMismatchNotice({
+              actualRole: backendUserType,
+              attemptedRole: userType,
+            });
+          }
+
           redirectToDashboard(targetType);
         } else {
           redirectToDashboard(userType);
@@ -197,25 +229,21 @@ export function AuthPage() {
       if (token) setToken(token);
       const targetType: UserType =
         backendUserType === 'brand' || backendUserType === 'influencer' ? backendUserType : userType;
+
+      if (
+        (backendUserType === 'brand' || backendUserType === 'influencer') &&
+        backendUserType !== userType
+      ) {
+        setRoleMismatchNotice({
+          actualRole: backendUserType,
+          attemptedRole: userType,
+        });
+      }
+
       redirectToDashboard(targetType);
     } catch (err) {
       setSubmitError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Google sign-in failed.');
     }
-  };
-
-  const features = {
-    influencer: [
-      'Connect with top brands',
-      'Monetize your content',
-      'Grow your audience',
-      'Track your earnings'
-    ],
-    brand: [
-      'Find perfect influencers',
-      'Manage campaigns easily',
-      'Track ROI and metrics',
-      'Scale your reach'
-    ]
   };
 
   return (
@@ -251,295 +279,79 @@ export function AuthPage() {
       </div>
 
       {/* Left Side - Modern Banner */}
-      <motion.div 
-        className="hidden lg:flex lg:w-1/2 relative overflow-hidden"
-        initial={false}
-      >
+      <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden">
         <AnimatePresence mode="wait">
-          {/* INFLUENCER Background */}
-          {userType === 'influencer' && (
+          {userType === 'influencer' ? (
             <motion.div
-              key="influencer-bg"
-              className="absolute inset-0"
+              key="influencer-banner"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.5 }}
+              transition={{ duration: 0.4 }}
+              className="w-full h-full relative flex flex-col justify-between p-12 overflow-hidden bg-[#7F6D5F]"
             >
-              <div className="absolute inset-0 bg-gradient-to-br from-violet-600 via-fuchsia-600 to-pink-500" />
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,rgba(255,255,255,0.4),transparent)]" />
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_80%_at_80%_80%,rgba(236,72,153,0.5),transparent_50%)]" />
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_50%_60%_at_20%_20%,rgba(139,92,246,0.5),transparent_50%)]" />
-              <div className="absolute inset-0 bg-[url('data:image/svg+xml,%3Csvg viewBox=\'0 0 256 256\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'noise\'%3E%3CfeTurbulence type=\'fractalNoise\' baseFrequency=\'0.9\' numOctaves=\'4\' stitchTiles=\'stitch\'/%3E%3C/filter%3E%3Crect width=\'100%25\' height=\'100%25\' filter=\'url(%23noise)\' opacity=\'0.08\'/%3E%3C/svg%3E')] opacity-60" />
-              {[0, 1, 2, 3, 4].map((i) => (
-                <motion.div
-                  key={i}
-                  className="absolute rounded-full blur-3xl bg-white/20"
-                  style={{
-                    width: 200 + i * 80,
-                    height: 200 + i * 80,
-                    left: `${15 + i * 15}%`,
-                    top: `${10 + i * 15}%`,
-                  }}
-                  animate={{
-                    scale: [1, 1.2, 1],
-                    opacity: [0.3, 0.5, 0.3],
-                  }}
-                  transition={{
-                    duration: 4 + i,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                    delay: i * 0.3,
-                  }}
-                />
-              ))}
-            </motion.div>
-          )}
+              {/* Background Image: influencerAuth.jpg */}
+              <img
+                src={influencerAuthImg}
+                alt="Collabiko Influencer"
+                className="absolute inset-0 w-full h-full object-cover object-center select-none"
+              />
+              <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/20 pointer-events-none" />
 
-          {/* BRAND Background */}
-          {userType === 'brand' && (
+              {/* Real Logo with Name */}
+              <motion.a 
+                href="/" 
+                className="flex items-center gap-3 group relative z-10 w-fit"
+                whileHover={{ scale: 1.02 }}
+              >
+                <div className="w-11 h-11 rounded-xl overflow-hidden shadow-lg border border-white/20 bg-white/10 backdrop-blur-md p-1 flex items-center justify-center group-hover:bg-white/20 transition-all">
+                  <img src={logo} alt="Collabiko Logo" className="w-full h-full object-contain" />
+                </div>
+                <span className="text-2xl font-bold text-white drop-shadow-md">
+                  Collabiko
+                </span>
+              </motion.a>
+
+              {/* Bottom balance spacer */}
+              <div className="relative z-10 h-10" />
+            </motion.div>
+          ) : (
             <motion.div
-              key="brand-bg"
-              className="absolute inset-0"
+              key="brand-banner"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.5 }}
+              transition={{ duration: 0.4 }}
+              className="w-full h-full relative flex flex-col justify-between p-12 overflow-hidden bg-[#77A1CB]"
             >
-              <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900" />
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,rgba(56,189,248,0.25),transparent)]" />
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_80%_at_80%_100%,rgba(59,130,246,0.3),transparent_50%)]" />
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_50%_60%_at_10%_10%,rgba(14,165,233,0.2),transparent_50%)]" />
-              <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:4rem_4rem]" />
-              <div className="absolute inset-0 bg-[url('data:image/svg+xml,%3Csvg viewBox=\'0 0 256 256\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cfilter id=\'noise\'%3E%3CfeTurbulence type=\'fractalNoise\' baseFrequency=\'0.9\' numOctaves=\'4\' stitchTiles=\'stitch\'/%3E%3C/filter%3E%3Crect width=\'100%25\' height=\'100%25\' filter=\'url(%23noise)\' opacity=\'0.04\'/%3E%3C/svg%3E')]" />
-              {[0, 1, 2].map((i) => (
-                <motion.div
-                  key={i}
-                  className="absolute rounded-lg border border-white/10 bg-white/5 backdrop-blur-sm"
-                  style={{
-                    width: 120 + i * 60,
-                    height: 120 + i * 60,
-                    left: `${20 + i * 25}%`,
-                    top: `${20 + i * 20}%`,
-                    transform: `rotate(${i * 15}deg)`,
-                  }}
-                  animate={{
-                    opacity: [0.5, 1, 0.5],
-                  }}
-                  transition={{
-                    duration: 3 + i,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                    delay: i * 0.5,
-                  }}
-                />
-              ))}
+              {/* Background Image: brandAuth.jpg */}
+              <img
+                src={brandAuthImg}
+                alt="Collabiko Brand"
+                className="absolute inset-0 w-full h-full object-cover object-center select-none"
+              />
+              <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/20 pointer-events-none" />
+
+              {/* Real Logo with Name */}
+              <motion.a 
+                href="/" 
+                className="flex items-center gap-3 group relative z-10 w-fit"
+                whileHover={{ scale: 1.02 }}
+              >
+                <div className="w-11 h-11 rounded-xl overflow-hidden shadow-lg border border-white/20 bg-white/10 backdrop-blur-md p-1.5 flex items-center justify-center group-hover:bg-white/20 transition-all">
+                  <img src={logo} alt="Collabiko Logo" className="w-full h-full object-contain" />
+                </div>
+                <span className="text-2xl font-bold text-white drop-shadow-md">
+                  Collabiko
+                </span>
+              </motion.a>
+
+              {/* Bottom balance spacer */}
+              <div className="relative z-10 h-10" />
             </motion.div>
           )}
         </AnimatePresence>
-
-        {/* Floating Icon Orbs */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <AnimatePresence mode="wait">
-            {userType === 'influencer' && (
-              <motion.div
-                key="influencer-icons"
-                className="absolute inset-0"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-              >
-                {[
-                  { Icon: Instagram, pos: { top: '18%', left: '18%' }, color: '#E1306C' },
-                  { Icon: Music, pos: { top: '28%', right: '12%' }, color: '#A855F7' },
-                  { Icon: Camera, pos: { top: '55%', left: '8%' }, color: '#EC4899' },
-                  { Icon: Star, pos: { bottom: '30%', right: '18%' }, color: '#FBBF24' },
-                  { Icon: Users, pos: { bottom: '22%', left: '22%' }, color: '#60A5FA' },
-                ].map(({ Icon, pos, color }, i) => (
-                  <motion.div
-                    key={i}
-                    className="absolute w-14 h-14 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-xl border border-white/30"
-                    style={pos}
-                    animate={{
-                      y: [0, -12, 0],
-                      rotate: [0, 5, -5, 0],
-                    }}
-                    transition={{
-                      duration: 3.5,
-                      delay: i * 0.2,
-                      repeat: Infinity,
-                      ease: 'easeInOut',
-                    }}
-                  >
-                    <Icon className="w-7 h-7 text-white" style={{ color }} />
-                  </motion.div>
-                ))}
-              </motion.div>
-            )}
-            {userType === 'brand' && (
-              <motion.div
-                key="brand-icons"
-                className="absolute inset-0"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-              >
-                {[
-                  { Icon: BarChart3, pos: { top: '20%', left: '15%' }, color: '#38BDF8' },
-                  { Icon: Target, pos: { top: '30%', right: '15%' }, color: '#60A5FA' },
-                  { Icon: Briefcase, pos: { top: '55%', left: '10%' }, color: '#818CF8' },
-                  { Icon: TrendingUp, pos: { bottom: '32%', right: '20%' }, color: '#22D3EE' },
-                  { Icon: Handshake, pos: { bottom: '24%', left: '20%' }, color: '#3B82F6' },
-                  { Icon: FileText, pos: { bottom: '45%', right: '12%' }, color: '#6366F1' },
-                ].map(({ Icon, pos, color }, i) => (
-                  <motion.div
-                    key={i}
-                    className="absolute w-12 h-12 rounded-xl bg-white/10 backdrop-blur-md flex items-center justify-center border border-white/20"
-                    style={pos}
-                    animate={{
-                      y: [0, -8, 0],
-                      opacity: [0.8, 1, 0.8],
-                    }}
-                    transition={{
-                      duration: 4,
-                      delay: i * 0.25,
-                      repeat: Infinity,
-                      ease: 'easeInOut',
-                    }}
-                  >
-                    <Icon className="w-6 h-6 text-white" style={{ color }} />
-                  </motion.div>
-                ))}
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Content Overlay */}
-        <div className="relative z-10 flex flex-col justify-between p-12">
-          {/* Logo */}
-          <motion.a 
-            href="/" 
-            className="flex items-center gap-3 group"
-            whileHover={{ scale: 1.02 }}
-          >
-            <div className="w-12 h-12 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-lg border border-white/30 group-hover:bg-white/30 transition-colors">
-              <span className="text-white font-bold text-2xl">C</span>
-            </div>
-            <span className="text-2xl font-bold text-white drop-shadow-sm">Collabiko</span>
-          </motion.a>
-
-          {/* Content */}
-          <div>
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={userType}
-                initial={{ opacity: 0, y: 24 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -24 }}
-                transition={{ duration: 0.5, ease: [0.4, 0, 0.2, 1] }}
-              >
-                <div className="flex items-center gap-4 mb-6">
-                  <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${
-                    userType === 'influencer' 
-                      ? 'bg-white/20 backdrop-blur-md border border-white/30' 
-                      : 'bg-white/15 backdrop-blur-md border border-white/25'
-                  }`}>
-                    {userType === 'influencer' ? (
-                      <Sparkles className="w-8 h-8 text-white" />
-                    ) : (
-                      <Building2 className="w-8 h-8 text-white" />
-                    )}
-                  </div>
-                  <h1 className="text-4xl md:text-5xl font-bold text-white drop-shadow-md tracking-tight">
-                    {userType === 'influencer' ? 'For Creators' : 'For Brands'}
-                  </h1>
-                </div>
-                
-                <p className="text-lg md:text-xl mb-8 text-white/90 max-w-md leading-relaxed">
-                  {userType === 'influencer' 
-                    ? 'Join thousands of creators turning their influence into meaningful brand partnerships.'
-                    : 'Connect with authentic voices to amplify your brand and reach real audiences.'
-                  }
-                </p>
-
-                <div className="space-y-4">
-                  {features[userType].map((feature, index) => (
-                    <motion.div
-                      key={feature}
-                      initial={{ opacity: 0, x: -24 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: index * 0.08 + 0.25, ease: 'easeOut' }}
-                      className="flex items-center gap-4"
-                    >
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                        userType === 'influencer' 
-                          ? 'bg-white/25 backdrop-blur-sm border border-white/40' 
-                          : 'bg-white/20 backdrop-blur-sm border border-white/30'
-                      }`}>
-                        <Check className="w-5 h-5 text-white" strokeWidth={2.5} />
-                      </div>
-                      <span className="text-lg text-white font-medium">{feature}</span>
-                    </motion.div>
-                  ))}
-                </div>
-              </motion.div>
-            </AnimatePresence>
-          </div>
-
-          {/* Stats */}
-          <AnimatePresence mode="wait">
-            <motion.div 
-              key={userType}
-              className="grid grid-cols-3 gap-4"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              transition={{ duration: 0.5, delay: 0.2 }}
-            >
-              {userType === 'influencer' ? (
-                <>
-                  {[
-                    { value: '100K+', label: 'Creators' },
-                    { value: '12.5%', label: 'Avg. Engagement' },
-                    { value: '250+', label: 'Campaigns' },
-                  ].map((stat, i) => (
-                    <motion.div
-                      key={stat.label}
-                      className="rounded-2xl p-4 bg-white/15 backdrop-blur-md border border-white/25"
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ delay: 0.3 + i * 0.1 }}
-                    >
-                      <div className="text-2xl font-bold text-white">{stat.value}</div>
-                      <div className="text-sm text-white/80 font-medium">{stat.label}</div>
-                    </motion.div>
-                  ))}
-                </>
-              ) : (
-                <>
-                  {[
-                    { value: '100K+', label: 'Clients' },
-                    { value: '12.5%', label: 'Avg. ROI' },
-                    { value: '250+', label: 'Projects' },
-                  ].map((stat, i) => (
-                    <motion.div
-                      key={stat.label}
-                      className="rounded-2xl p-4 bg-white/10 backdrop-blur-md border border-white/20"
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ delay: 0.3 + i * 0.1 }}
-                    >
-                      <div className="text-2xl font-bold text-white">{stat.value}</div>
-                      <div className="text-sm text-white/75 font-medium">{stat.label}</div>
-                    </motion.div>
-                  ))}
-                </>
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-      </motion.div>
+      </div>
 
       {/* Right Side - Form */}
       <div className="w-full lg:w-1/2 flex items-center justify-center p-6 lg:p-12 relative z-10">
@@ -549,6 +361,17 @@ export function AuthPage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6 }}
         >
+          {/* Mobile Logo */}
+          <div className="lg:hidden flex justify-center mb-6">
+            <a href="/" className="flex items-center gap-2.5 group">
+              <div className="w-10 h-10 rounded-xl overflow-hidden border border-[rgb(var(--color-border-light))] bg-white p-1 flex items-center justify-center shadow-xs">
+                <img src={logo} alt="Collabiko Logo" className="w-full h-full object-contain" />
+              </div>
+              <span className="text-2xl font-bold tracking-tight text-[rgb(var(--color-text-primary))]">
+                Collabiko
+              </span>
+            </a>
+          </div>
           {/* User Type Toggle - Influencer/Brand */}
           <motion.div 
             className="glass-card p-1.5 rounded-2xl mb-6 relative overflow-hidden border border-[rgb(var(--color-border-light))]"
@@ -786,15 +609,15 @@ export function AuthPage() {
                           animate={{ scale: [1, 1.05, 1] }}
                           transition={{ duration: 2, repeat: Infinity }}
                         />
-                        <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))] z-10" />
                         <input
                           type="text"
                           value={formData.fullName}
                           onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-                          className="input-field w-full pl-12 relative z-10"
+                          className="input-field w-full pl-9 relative z-10"
                           placeholder="John Doe"
                           required
                         />
+                        <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] z-20 pointer-events-none" />
                       </div>
                     </motion.div>
                     <motion.div
@@ -813,15 +636,15 @@ export function AuthPage() {
                           animate={{ scale: [1, 1.05, 1] }}
                           transition={{ duration: 2, repeat: Infinity, delay: 0.5 }}
                         />
-                        <Building2 className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))] z-10" />
                         <input
                           type="text"
                           value={formData.brandName}
                           onChange={(e) => setFormData({ ...formData, brandName: e.target.value })}
-                          className="input-field w-full pl-12 relative z-10"
+                          className="input-field w-full pl-9 relative z-10"
                           placeholder="Your company or brand"
                           required
                         />
+                        <Building2 className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] z-20 pointer-events-none" />
                       </div>
                     </motion.div>
                   </>
@@ -848,15 +671,15 @@ export function AuthPage() {
                           animate={{ scale: [1, 1.05, 1] }}
                           transition={{ duration: 2, repeat: Infinity }}
                         />
-                        <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))] z-10" />
                         <input
                           type="text"
                           value={formData.firstName}
                           onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                          className="input-field w-full pl-12 relative z-10"
+                          className="input-field w-full pl-9 relative z-10"
                           placeholder="John"
                           required
                         />
+                        <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] z-20 pointer-events-none" />
                       </div>
                     </motion.div>
                     <motion.div
@@ -873,15 +696,15 @@ export function AuthPage() {
                           animate={{ scale: [1, 1.05, 1] }}
                           transition={{ duration: 2, repeat: Infinity, delay: 0.5 }}
                         />
-                        <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))] z-10" />
                         <input
                           type="text"
                           value={formData.lastName}
                           onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                          className="input-field w-full pl-12 relative z-10"
+                          className="input-field w-full pl-9 relative z-10"
                           placeholder="Doe"
                           required
                         />
+                        <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] z-20 pointer-events-none" />
                       </div>
                     </motion.div>
                   </motion.div>
@@ -904,7 +727,6 @@ export function AuthPage() {
                       }}
                       transition={{ duration: 2, repeat: Infinity, delay: 1 }}
                     />
-                    <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))] z-10" />
                     <input
                       type={authMode === 'login' ? 'text' : 'email'}
                       value={authMode === 'login' ? formData.phone || formData.email : formData.email}
@@ -915,10 +737,11 @@ export function AuthPage() {
                           setFormData({ ...formData, email: e.target.value });
                         }
                       }}
-                      className="input-field w-full pl-12 relative z-10"
+                      className="input-field w-full pl-9 relative z-10"
                       placeholder={authMode === 'login' ? 'email@example.com or +1234567890' : 'email@example.com'}
                       required
                     />
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] z-20 pointer-events-none" />
                   </div>
                 </motion.div>
 
@@ -939,21 +762,21 @@ export function AuthPage() {
                       }}
                       transition={{ duration: 2, repeat: Infinity, delay: 1.5 }}
                     />
-                    <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))] z-10" />
                     <input
                       type={showPassword ? 'text' : 'password'}
                       value={formData.password}
                       onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                      className="input-field w-full pl-12 pr-12 relative z-10"
+                      className="input-field w-full pl-9 pr-9 relative z-10"
                       placeholder="••••••••"
                       required
                     />
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] z-20 pointer-events-none" />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-secondary))] transition-colors z-10"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-secondary))] transition-colors z-20"
                     >
-                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </motion.div>
@@ -983,21 +806,21 @@ export function AuthPage() {
                           }}
                           transition={{ duration: 2, repeat: Infinity, delay: 2 }}
                         />
-                        <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))] z-10" />
                         <input
                           type={showConfirmPassword ? 'text' : 'password'}
                           value={formData.confirmPassword}
                           onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                          className="input-field w-full pl-12 pr-12 relative z-10"
+                          className="input-field w-full pl-9 pr-9 relative z-10"
                           placeholder="••••••••"
                           required={authMode === 'register'}
                         />
+                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] z-20 pointer-events-none" />
                         <button
                           type="button"
                           onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                          className="absolute right-4 top-1/2 -translate-y-1/2 text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-secondary))] transition-colors z-10"
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-secondary))] transition-colors z-20"
                         >
-                          {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                          {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
                       </div>
                     </motion.div>

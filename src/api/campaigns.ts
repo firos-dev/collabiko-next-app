@@ -27,6 +27,8 @@ export interface ApiCampaign {
   engagementRequirement?: string | null;
   status: string;
   applicantsCount: number;
+  createdAt?: string | null;
+  updatedAt?: string | null;
   deletedAt?: string | null;
   brand?: { id: string; brandName: string; logoUrl?: string | null };
   platforms?: Array<{ platform: string }>;
@@ -46,14 +48,26 @@ export interface ApiApplication {
   influencer?: {
     id: string;
     username: string;
+    name?: string | null;
     avatarUrl: string | null;
+    bio?: string | null;
+    location?: string | null;
+    verified?: boolean;
     totalFollowers: string | null;
+    avgEngagement?: string | null;
+    rating?: string | null;
+    reviewsCount?: number;
+    collaborationsCount?: number;
+    niches?: string[];
     platforms: Array<{ platform: string; followers: string | null }>;
   };
   campaign?: {
     id: string;
     title: string;
     status: string;
+    description?: string;
+    budget?: string | null;
+    category?: string;
     brand: { brandName: string; logoUrl: string | null };
   };
 }
@@ -121,9 +135,9 @@ export async function createCampaign(payload: CreateCampaignPayload) {
 }
 
 export interface CreateApplicationPayload {
-  coverLetter: string;
-  proposedContent: string;
-  deliverables: string;
+  coverLetter?: string;
+  proposedContent?: string;
+  deliverables?: string;
   timeline?: string;
   socialLinks?: string;
 }

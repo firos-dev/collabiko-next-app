@@ -1,18 +1,31 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  User, Bell, Search, Filter, DollarSign, Calendar,
-  TrendingUp, MapPin, Briefcase, Clock, Heart, Eye,
-  Instagram, Youtube, Twitter, Facebook, CheckCircle, AlertCircle,
-  Edit, Save, X, Camera, Users, BarChart3,
-  MessageSquare, Star, LogOut, Moon, Sun, Menu
+  User, Search,
+  TrendingUp, Briefcase, Heart,
+  Edit, Save, X, Camera, BarChart3,
+  ClipboardList, Clock, CheckCircle2, XCircle, AlertCircle,
+  ExternalLink, Sparkles, RefreshCw, Send, Calendar, DollarSign, Layers,
+  SlidersHorizontal, RotateCcw, ChevronDown, LayoutGrid, List, CheckCircle,
 } from 'lucide-react';
-import { clearAuth } from '../src/api/auth-storage';
-import logo from '../assets/Logo.png';
-import { listCampaigns, getSavedCampaignIds, toggleSaveCampaign, applyToCampaign, type ApiCampaign } from '../src/api/campaigns';
+import {
+  listCampaigns,
+  getSavedCampaignIds,
+  toggleSaveCampaign,
+  applyToCampaign,
+  getMyApplications,
+  getCampaign,
+  type ApiCampaign,
+  type ApiApplication,
+} from '../src/api/campaigns';
+import { CampaignCard, parseCampaign } from '../components/CampaignCard';
+import { CampaignDetailsModal } from '../components/CampaignDetailsModal';
+import { DashboardHeader } from '../components/DashboardHeader';
+import { InfluencerPageHeader } from '../components/InfluencerPageHeader';
+import { type InfluencerTab } from '../components/InfluencerNavSwitcher';
 import { getMyInfluencerProfile, updateMyInfluencerProfile } from '../src/api/influencers';
-import { listNotifications, type ApiNotification } from '../src/api/notifications';
 import { ApiError } from '../src/api/http';
+import { SOCIAL_PLATFORMS, PlatformIcon, normalizePlatformName, normalizePlatformId } from '../src/constants/platforms';
 
 interface Campaign {
   id: string;
@@ -29,6 +42,7 @@ interface Campaign {
   deadline: string;
   status: 'open' | 'closing-soon' | 'featured';
   applicants: number;
+  rawCampaign?: ApiCampaign;
 }
 
 function mapApiToCampaign(c: ApiCampaign): Campaign {
@@ -51,10 +65,80 @@ function mapApiToCampaign(c: ApiCampaign): Campaign {
     deadline: c.deadline ?? '',
     status: (c.status === 'closing-soon' || c.status === 'featured' ? c.status : 'open') as Campaign['status'],
     applicants: c.applicantsCount ?? 0,
+    rawCampaign: c,
   };
 }
 
-const PAGE_SIZE = 6;
+const PAGE_SIZE = 12;
+
+function parseCampaignBudget(val?: string | null): number {
+  if (!val) return 0;
+  const str = String(val).toLowerCase();
+  const matches = str.match(/[0-9,]+/g);
+  if (matches && matches.length > 0) {
+    const nums = matches.map((m) => parseFloat(m.replace(/,/g, ''))).filter((n) => !isNaN(n));
+    if (nums.length > 0) {
+      return Math.max(...nums);
+    }
+  }
+  return 0;
+}
+
+const CATEGORIES = [
+  { id: 'all', label: 'All Categories' },
+  { id: 'Fashion & Lifestyle', label: 'Fashion & Lifestyle' },
+  { id: 'Tech & Gaming', label: 'Tech & Gaming' },
+  { id: 'Beauty & Makeup', label: 'Beauty & Makeup' },
+  { id: 'Fitness & Health', label: 'Fitness & Health' },
+  { id: 'Travel & Adventure', label: 'Travel & Adventure' },
+  { id: 'Food & Cooking', label: 'Food & Cooking' },
+  { id: 'Business & Finance', label: 'Business & Finance' },
+  { id: 'Entertainment', label: 'Entertainment' },
+];
+
+const BUDGET_RANGES = [
+  { id: 'All', label: 'All Budgets' },
+  { id: '0-500', label: '$0 - $500' },
+  { id: '500-1000', label: '$500 - $1,000' },
+  { id: '1000-2500', label: '$1,000 - $2,500' },
+  { id: '2500plus', label: '$2,500+' },
+  { id: 'barter', label: 'Barter / Product Collab' },
+  { id: 'affiliate', label: 'Affiliate / Commission' },
+];
+
+const CAMPAIGN_TYPES = [
+  { id: 'All', label: 'All Campaign Types' },
+  { id: 'Paid Collaboration', label: 'Paid Collaboration' },
+  { id: 'Barter Collaboration', label: 'Barter / Product Gift' },
+  { id: 'Affiliate Partnership', label: 'Affiliate Partnership' },
+  { id: 'Long Term Ambassador', label: 'Brand Ambassador' },
+  { id: 'Giveaway Campaign', label: 'Giveaway Campaign' },
+];
+
+const SORT_OPTIONS = [
+  { id: 'recommended', label: 'Recommended' },
+  { id: 'newest', label: 'Newest First' },
+  { id: 'budget_desc', label: 'Budget: High to Low' },
+  { id: 'budget_asc', label: 'Budget: Low to High' },
+  { id: 'deadline_asc', label: 'Ending Soonest' },
+  { id: 'applicants_desc', label: 'Most Popular' },
+];
+
+function formatRelativeTime(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const date = new Date(dateStr);
+  if (isNaN(date.getTime())) return '';
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffMins = Math.floor(diffMs / (1000 * 60));
+  if (diffMins < 60) return diffMins <= 1 ? 'Just now' : `${diffMins}m ago`;
+  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 interface InfluencerDashboardProps {
   theme: 'light' | 'dark';
@@ -62,19 +146,30 @@ interface InfluencerDashboardProps {
 }
 
 export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardProps) {
-  const [activeTab, setActiveTab] = useState<'campaigns' | 'profile'>('campaigns');
+  const [activeTab, setActiveTab] = useState<InfluencerTab>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      if (tabParam === 'applied' || tabParam === 'profile') return tabParam;
+    }
+    return 'campaigns';
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedPlatform, setSelectedPlatform] = useState<string>('all');
-  const [budgetRange, setBudgetRange] = useState<string>('all');
+  const [selectedBudgetRange, setSelectedBudgetRange] = useState<string>('All');
+  const [selectedCampaignType, setSelectedCampaignType] = useState<string>('All');
+  const [onlySaved, setOnlySaved] = useState(false);
+  const [hideApplied, setHideApplied] = useState(false);
+  const [sortBy, setSortBy] = useState('recommended');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [savedCampaigns, setSavedCampaigns] = useState<string[]>([]);
+  const [appliedCampaignIds, setAppliedCampaignIds] = useState<string[]>([]);
   const [editingProfile, setEditingProfile] = useState(false);
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [showApplicationModal, setShowApplicationModal] = useState(false);
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [showUserMenu, setShowUserMenu] = useState(false);
   const [applicationData, setApplicationData] = useState({
     coverLetter: '',
     proposedContent: '',
@@ -89,10 +184,140 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
   const sentinelRef = useRef<HTMLDivElement>(null);
   const offsetRef = useRef(0);
   const activeLoadRef = useRef(false);
-  const [notifications, setNotifications] = useState<Array<{ id: string; type: string; title: string; message: string; time: string; unread: boolean }>>([]);
-  const [_notificationsLoading, setNotificationsLoading] = useState(false);
   const [applySubmitting, setApplySubmitting] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
+
+  // Applied campaigns state
+  const [appliedApplications, setAppliedApplications] = useState<ApiApplication[]>([]);
+  const [appliedLoading, setAppliedLoading] = useState(false);
+  const [appliedError, setAppliedError] = useState<string | null>(null);
+  const [appliedStatusFilter, setAppliedStatusFilter] = useState<'all' | 'pending' | 'accepted' | 'rejected'>('all');
+  const [appliedSearchQuery, setAppliedSearchQuery] = useState('');
+
+  const fetchMyApplications = useCallback(async () => {
+    setAppliedLoading(true);
+    setAppliedError(null);
+    try {
+      const data = await getMyApplications({ limit: 100 });
+      const items = data.items || [];
+      setAppliedApplications(items);
+      setAppliedCampaignIds((prev) => {
+        const ids = items.map((app) => app.campaign?.id).filter(Boolean) as string[];
+        return Array.from(new Set([...prev, ...ids]));
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setAppliedError(err instanceof Error ? err.message : 'Failed to load applied campaigns');
+    } finally {
+      setAppliedLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchMyApplications();
+  }, [fetchMyApplications]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      if (tabParam === 'applied' || tabParam === 'profile') {
+        setActiveTab(tabParam);
+      } else {
+        setActiveTab('campaigns');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleTabChange = (tab: InfluencerTab) => {
+    setActiveTab(tab);
+    if (tab === 'applied') {
+      fetchMyApplications();
+    }
+    const newUrl = tab === 'campaigns' ? '/influencer-dashboard' : `/influencer-dashboard?tab=${tab}`;
+    window.history.replaceState({}, '', newUrl);
+  };
+
+  const handleViewAppliedCampaignDetails = async (campaignId: string) => {
+    const existing = campaigns.find((c) => c.id === campaignId);
+    if (existing) {
+      setSelectedCampaign(existing);
+      setShowDetailsModal(true);
+      return;
+    }
+    try {
+      const raw = await getCampaign(campaignId);
+      if (raw) {
+        const mapped: Campaign = {
+          id: raw.id,
+          brandName: raw.brand?.brandName || 'Brand',
+          brandLogo: raw.brand?.logoUrl || '',
+          title: raw.title,
+          category: raw.category || 'General',
+          description: raw.description || '',
+          budget: raw.budget || 'Negotiable',
+          duration: raw.duration || 'Flexible',
+          location: raw.location || 'Anywhere',
+          platform: raw.platforms?.map((p) => p.platform) || [],
+          requirements: {
+            minFollowers: raw.minFollowers || '1K+',
+            engagement: raw.engagementRequirement || '2%+',
+            niche: raw.niche ? [raw.niche] : [],
+          },
+          deadline: raw.endDate ? new Date(raw.endDate).toLocaleDateString() : 'Rolling',
+          status: 'open',
+          applicants: raw.applicantsCount || 0,
+          rawCampaign: raw,
+        };
+        setSelectedCampaign(mapped);
+        setShowDetailsModal(true);
+      }
+    } catch (err) {
+      console.error('Failed to load campaign details', err);
+    }
+  };
+
+  const pendingCount = useMemo(
+    () => appliedApplications.filter((a) => a.status === 'pending').length,
+    [appliedApplications]
+  );
+  const acceptedCount = useMemo(
+    () => appliedApplications.filter((a) => a.status === 'accepted').length,
+    [appliedApplications]
+  );
+  const rejectedCount = useMemo(
+    () => appliedApplications.filter((a) => a.status === 'rejected' || a.status === 'declined').length,
+    [appliedApplications]
+  );
+
+  const filteredAppliedApplications = useMemo(() => {
+    return appliedApplications.filter((app) => {
+      const statusLower = (app.status || '').toLowerCase();
+      if (appliedStatusFilter === 'rejected') {
+        if (statusLower !== 'rejected' && statusLower !== 'declined') return false;
+      } else if (appliedStatusFilter !== 'all' && statusLower !== appliedStatusFilter) {
+        return false;
+      }
+      if (appliedSearchQuery.trim()) {
+        const q = appliedSearchQuery.toLowerCase().trim();
+        const title = app.campaign?.title?.toLowerCase() || '';
+        const brand = app.campaign?.brand?.brandName?.toLowerCase() || '';
+        const deliverables = app.deliverables?.toLowerCase() || '';
+        const coverLetter = app.coverLetter?.toLowerCase() || '';
+        const category = app.campaign?.category?.toLowerCase() || '';
+        return (
+          title.includes(q) ||
+          brand.includes(q) ||
+          deliverables.includes(q) ||
+          coverLetter.includes(q) ||
+          category.includes(q)
+        );
+      }
+      return true;
+    });
+  }, [appliedApplications, appliedStatusFilter, appliedSearchQuery]);
 
   // Reset and load first page whenever filters change
   useEffect(() => {
@@ -162,28 +387,15 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
 
   useEffect(() => {
     getSavedCampaignIds().then(setSavedCampaigns).catch(() => setSavedCampaigns([]));
+    getMyApplications()
+      .then((res) => {
+        const ids = (res.items || []).map((app: any) => app.campaign?.id).filter(Boolean) as string[];
+        setAppliedCampaignIds(ids);
+      })
+      .catch(() => setAppliedCampaignIds([]));
   }, []);
 
-  useEffect(() => {
-    if (!showNotifications) return;
-    setNotificationsLoading(true);
-    listNotifications()
-      .then((res) => {
-        const items = (res.items || []).map((n: ApiNotification) => ({
-          id: n.id,
-          type: n.type,
-          title: n.title,
-          message: n.message,
-          time: n.createdAt ? new Date(n.createdAt).toLocaleString() : '',
-          unread: !n.readAt,
-        }));
-        setNotifications(items);
-      })
-      .catch(() => setNotifications([]))
-      .finally(() => setNotificationsLoading(false));
-  }, [showNotifications]);
 
-  const unreadCount = notifications.filter(n => n.unread).length;
 
   // Profile state — populated from API on mount
   const [profile, setProfile] = useState({
@@ -192,6 +404,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
     bio: '',
     location: '',
     website: '',
+    logoUrl: '',
     platforms: [] as Array<{ platform: string; followers: string; engagementRate: string }>,
     engagement: '',
     categories: [] as string[],
@@ -205,6 +418,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
     bio: '',
     location: '',
     website: '',
+    logoUrl: '',
     platforms: [] as Array<{ platform: string; followers: string; engagementRate: string }>,
     engagement: '',
     categories: [] as string[],
@@ -223,6 +437,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
           bio: data.bio || '',
           location: data.location || '',
           website: data.website || '',
+          logoUrl: data.user?.avatarUrl || '',
           platforms: (data.platforms || []).map((p) => ({
             platform: p.platform,
             followers: p.followers || '',
@@ -237,6 +452,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
           bio: data.bio || '',
           location: data.location || '',
           website: data.website || '',
+          logoUrl: data.user?.avatarUrl || '',
           platforms: (data.platforms || []).map((p) => ({
             platform: p.platform,
             followers: p.followers || '',
@@ -247,33 +463,164 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
         });
       })
       .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) return;
         setProfileError((err instanceof Error ? err.message : null) || 'Failed to load profile');
       })
       .finally(() => setProfileLoading(false));
   }, []);
 
-  const categories = ['all', 'Fashion & Lifestyle', 'Tech & Gaming', 'Beauty & Makeup', 'Fitness & Health', 'Travel & Adventure', 'Food & Cooking', 'Business & Finance', 'Entertainment'];
-  const platforms = ['all', 'instagram', 'youtube', 'twitter', 'facebook'];
-  const budgetRanges = ['all', '$0-$500', '$500-$1000', '$1000-$2500', '$2500+'];
+  // Client-side Filtering & Sorting for Available Campaigns
+  const filteredCampaigns = useMemo(() => {
+    let result = [...campaigns];
 
-  const filteredCampaigns = campaigns.filter(campaign => {
-    const matchesSearch = campaign.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         campaign.brandName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         campaign.description.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === 'all' || campaign.category === selectedCategory;
-    const matchesPlatform = selectedPlatform === 'all' || campaign.platform.includes(selectedPlatform);
-    let matchesBudget = true;
-    if (budgetRange !== 'all' && campaign.budget) {
-      const num = parseInt(campaign.budget.replace(/[^0-9]/g, ''), 10);
-      if (!Number.isNaN(num)) {
-        if (budgetRange === '$0-$500') matchesBudget = num <= 500;
-        else if (budgetRange === '$500-$1000') matchesBudget = num > 500 && num <= 1000;
-        else if (budgetRange === '$1000-$2500') matchesBudget = num > 1000 && num <= 2500;
-        else if (budgetRange === '$2500+') matchesBudget = num > 2500;
-      }
+    // Search filter (cross-checks title, brand, description, category, platforms)
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      result = result.filter((c) => {
+        const title = c.title.toLowerCase();
+        const brand = c.brandName.toLowerCase();
+        const desc = c.description.toLowerCase();
+        const cat = c.category.toLowerCase();
+        const plat = c.platform.some((p) => p.toLowerCase().includes(q) || normalizePlatformName(p).toLowerCase().includes(q));
+        return title.includes(q) || brand.includes(q) || desc.includes(q) || cat.includes(q) || plat;
+      });
     }
-    return matchesSearch && matchesCategory && matchesPlatform && matchesBudget;
-  });
+
+    // Category filter
+    if (selectedCategory !== 'all') {
+      result = result.filter(
+        (c) => c.category.toLowerCase() === selectedCategory.toLowerCase()
+      );
+    }
+
+    // Platform filter
+    if (selectedPlatform !== 'all') {
+      const target = normalizePlatformId(selectedPlatform);
+      result = result.filter((c) =>
+        c.platform.some(
+          (p) =>
+            p.toLowerCase() === selectedPlatform.toLowerCase() ||
+            normalizePlatformId(p) === target
+        )
+      );
+    }
+
+    // Budget range filter
+    if (selectedBudgetRange !== 'All') {
+      result = result.filter((c) => {
+        const rawBudget = (c.budget || '').toLowerCase();
+        const detectedType = parseCampaign(c.rawCampaign || c).campaignType;
+        if (selectedBudgetRange === 'barter') {
+          return rawBudget.includes('barter') || detectedType === 'Barter Collaboration';
+        }
+        if (selectedBudgetRange === 'affiliate') {
+          return (
+            rawBudget.includes('affiliate') ||
+            rawBudget.includes('%') ||
+            rawBudget.includes('commission') ||
+            detectedType === 'Affiliate Partnership'
+          );
+        }
+        const num = parseCampaignBudget(c.budget);
+        if (selectedBudgetRange === '0-500') return num > 0 && num <= 500;
+        if (selectedBudgetRange === '500-1000') return num > 500 && num <= 1000;
+        if (selectedBudgetRange === '1000-2500') return num > 1000 && num <= 2500;
+        if (selectedBudgetRange === '2500plus') return num > 2500;
+        return true;
+      });
+    }
+
+    // Campaign Type filter
+    if (selectedCampaignType !== 'All') {
+      result = result.filter((c) => {
+        const detectedType = parseCampaign(c.rawCampaign || c).campaignType;
+        return detectedType === selectedCampaignType;
+      });
+    }
+
+    // Saved only filter
+    if (onlySaved) {
+      result = result.filter((c) => savedCampaigns.includes(c.id));
+    }
+
+    // Hide applied filter
+    if (hideApplied) {
+      result = result.filter((c) => !appliedCampaignIds.includes(c.id));
+    }
+
+    // Sorting
+    result.sort((a, b) => {
+      switch (sortBy) {
+        case 'newest': {
+          const timeA = a.rawCampaign?.createdAt ? new Date(a.rawCampaign.createdAt).getTime() : 0;
+          const timeB = b.rawCampaign?.createdAt ? new Date(b.rawCampaign.createdAt).getTime() : 0;
+          return timeB - timeA;
+        }
+        case 'budget_desc':
+          return parseCampaignBudget(b.budget) - parseCampaignBudget(a.budget);
+        case 'budget_asc':
+          return parseCampaignBudget(a.budget) - parseCampaignBudget(b.budget);
+        case 'deadline_asc': {
+          const dateA = a.rawCampaign?.endDate ? new Date(a.rawCampaign.endDate).getTime() : Infinity;
+          const dateB = b.rawCampaign?.endDate ? new Date(b.rawCampaign.endDate).getTime() : Infinity;
+          return dateA - dateB;
+        }
+        case 'applicants_desc':
+          return (b.applicants || 0) - (a.applicants || 0);
+        case 'recommended':
+        default: {
+          const rank = (c: Campaign) => (c.status === 'featured' ? 3 : c.status === 'closing-soon' ? 2 : 1);
+          const diff = rank(b) - rank(a);
+          if (diff !== 0) return diff;
+          return parseCampaignBudget(b.budget) - parseCampaignBudget(a.budget);
+        }
+      }
+    });
+
+    return result;
+  }, [
+    campaigns,
+    searchQuery,
+    selectedCategory,
+    selectedPlatform,
+    selectedBudgetRange,
+    selectedCampaignType,
+    onlySaved,
+    hideApplied,
+    savedCampaigns,
+    appliedCampaignIds,
+    sortBy,
+  ]);
+
+  // Active filter count
+  const activeFiltersCount = useMemo(() => {
+    let count = 0;
+    if (selectedCategory !== 'all') count++;
+    if (selectedPlatform !== 'all') count++;
+    if (selectedBudgetRange !== 'All') count++;
+    if (selectedCampaignType !== 'All') count++;
+    if (onlySaved) count++;
+    if (hideApplied) count++;
+    return count;
+  }, [
+    selectedCategory,
+    selectedPlatform,
+    selectedBudgetRange,
+    selectedCampaignType,
+    onlySaved,
+    hideApplied,
+  ]);
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('all');
+    setSelectedPlatform('all');
+    setSelectedBudgetRange('All');
+    setSelectedCampaignType('All');
+    setOnlySaved(false);
+    setHideApplied(false);
+    setSortBy('recommended');
+  };
 
   const handleToggleSave = async (campaignId: string) => {
     try {
@@ -291,15 +638,18 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
     setApplySubmitting(true);
     try {
       await applyToCampaign(selectedCampaign.id, {
-        coverLetter: applicationData.coverLetter,
-        proposedContent: applicationData.proposedContent,
-        deliverables: applicationData.deliverables,
-        timeline: applicationData.timeline || undefined,
-        socialLinks: applicationData.socialLinks || undefined,
+        coverLetter: applicationData.coverLetter.trim() || undefined,
+        proposedContent: applicationData.proposedContent.trim() || undefined,
+        deliverables: applicationData.deliverables.trim() || undefined,
+        timeline: applicationData.timeline.trim() || undefined,
+        socialLinks: applicationData.socialLinks.trim() || undefined,
       });
+      setAppliedCampaignIds((prev) => (prev.includes(selectedCampaign.id) ? prev : [...prev, selectedCampaign.id]));
       setShowApplicationModal(false);
       setApplicationData({ coverLetter: '', proposedContent: '', deliverables: '', timeline: '', socialLinks: '' });
+      fetchMyApplications();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
       setApplyError(err instanceof ApiError ? err.message : 'Failed to submit application');
     } finally {
       setApplySubmitting(false);
@@ -314,6 +664,8 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
         bio: profile.bio || null,
         location: profile.location || null,
         website: profile.website || null,
+        avatarUrl: profile.logoUrl?.trim() || null,
+        logoUrl: profile.logoUrl?.trim() || null,
         niches: profile.categories.map((c) => ({ niche: c })),
         platforms: profile.platforms.map((p) => ({
           platform: p.platform,
@@ -327,6 +679,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
         bio: updated.bio || '',
         location: updated.location || '',
         website: updated.website || '',
+        logoUrl: updated.user?.avatarUrl || '',
         platforms: (updated.platforms || []).map((p) => ({
           platform: p.platform,
           followers: p.followers || '',
@@ -341,6 +694,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
         bio: updated.bio || '',
         location: updated.location || '',
         website: updated.website || '',
+        logoUrl: updated.user?.avatarUrl || '',
         platforms: (updated.platforms || []).map((p) => ({
           platform: p.platform,
           followers: p.followers || '',
@@ -350,198 +704,66 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
         categories: (updated.niches || []).map((n) => n.niche),
       });
       setEditingProfile(false);
+      window.dispatchEvent(
+        new CustomEvent('collabiko_influencer_profile_updated', {
+          detail: {
+            name: [updated.user?.firstName, updated.user?.lastName].filter(Boolean).join(' ') || '',
+            avatarUrl: updated.user?.avatarUrl || null,
+            user: updated.user,
+          },
+        })
+      );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
       setProfileError(err instanceof Error ? err.message : 'Failed to save profile');
     } finally {
       setProfileSaving(false);
     }
   };
 
-  const getPlatformIcon = (platform: string) => {
-    switch(platform) {
-      case 'instagram': return <Instagram className="w-4 h-4" />;
-      case 'youtube': return <Youtube className="w-4 h-4" />;
-      case 'twitter': return <Twitter className="w-4 h-4" />;
-      case 'facebook': return <Facebook className="w-4 h-4" />;
-      default: return null;
-    }
-  };
-
-  const getStatusBadge = (status: string) => {
-    switch(status) {
-      case 'featured':
-        return <span className="px-3 py-1 bg-gradient-to-r from-yellow-400 to-orange-500 text-white rounded-full text-xs flex items-center gap-1">
-          <Star className="w-3 h-3 fill-white" /> Featured
-        </span>;
-      case 'closing-soon':
-        return <span className="px-3 py-1 bg-gradient-to-r from-red-500 to-pink-600 text-white rounded-full text-xs flex items-center gap-1">
-          <AlertCircle className="w-3 h-3" /> Closing Soon
-        </span>;
-      default:
-        return <span className="px-3 py-1 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-full text-xs flex items-center gap-1">
-          <CheckCircle className="w-3 h-3" /> Open
-        </span>;
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[rgb(var(--color-background-primary))]">
-      {/* Header */}
-      <header className="glass border-b border-[rgb(var(--color-border-light))] sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-2">
-                <div className="w-10 h-10 rounded-lg overflow-hidden transition-transform group-hover:scale-110">
-                  <img src={logo} alt="Collabiko Logo" className="w-full h-full object-cover" />
-                </div>
-                <div>
-                  <h1 className="font-bold text-[rgb(var(--color-text-primary))]">Collabiko</h1>
-                  <p className="text-xs text-[rgb(var(--color-text-secondary))]">Influencer Dashboard</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <motion.button
-                onClick={toggleTheme}
-                className="p-2 hover:bg-[rgb(var(--color-background-secondary))] rounded-lg transition-colors"
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-              >
-                {theme === 'light' ? (
-                  <Moon className="w-5 h-5 text-[rgb(var(--color-text-secondary))]" />
-                ) : (
-                  <Sun className="w-5 h-5 text-yellow-500" />
-                )}
-              </motion.button>
-
-              <motion.button
-                onClick={() => setShowNotifications(!showNotifications)}
-                className="relative p-2 hover:bg-[rgb(var(--color-background-secondary))] rounded-lg transition-colors"
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-              >
-                <Bell className="w-5 h-5 text-[rgb(var(--color-text-secondary))]" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full"></span>
-                )}
-              </motion.button>
-
-              {/* User menu */}
-              <div className="relative pl-4 border-l border-[rgb(var(--color-border-light))]">
-                <motion.button
-                  onClick={() => setShowUserMenu(prev => !prev)}
-                  className="flex items-center gap-3 hover:bg-[rgb(var(--color-background-secondary))] rounded-xl px-2 py-1.5 transition-colors cursor-pointer"
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  <div className="text-right">
-                    <p className="text-sm font-medium text-[rgb(var(--color-text-primary))]">{profile.name}</p>
-                    <p className="text-xs text-[rgb(var(--color-text-secondary))]">Influencer</p>
-                  </div>
-                  <div className="w-10 h-10 bg-gradient-to-br from-blue-400 to-purple-500 rounded-full flex items-center justify-center flex-shrink-0">
-                    <User className="w-5 h-5 text-white" />
-                  </div>
-                  <Menu className="w-5 h-5 text-[rgb(var(--color-text-secondary))]" />
-                </motion.button>
-
-                {/* Dropdown */}
-                <AnimatePresence>
-                  {showUserMenu && (
-                    <>
-                      {/* Click-away overlay */}
-                      <div
-                        className="fixed inset-0 z-40"
-                        onClick={() => setShowUserMenu(false)}
-                      />
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.95, y: -8 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95, y: -8 }}
-                        transition={{ duration: 0.15 }}
-                        className="absolute right-0 top-full mt-2 w-48 bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] rounded-xl shadow-xl z-50 overflow-hidden"
-                      >
-                        <button
-                          onClick={() => {
-                            setActiveTab('profile');
-                            setShowUserMenu(false);
-                          }}
-                          className="w-full flex items-center gap-3 px-4 py-3 text-sm text-[rgb(var(--color-text-primary))] hover:bg-[rgb(var(--color-background-tertiary))] transition-colors"
-                        >
-                          <Edit className="w-4 h-4 text-[rgb(var(--color-text-secondary))]" />
-                          Edit Profile
-                        </button>
-                        <div className="border-t border-[rgb(var(--color-border-light))]" />
-                        <button
-                          onClick={() => {
-                            clearAuth();
-                            window.history.pushState({}, '', '/auth');
-                            window.dispatchEvent(new PopStateEvent('popstate'));
-                            setShowUserMenu(false);
-                          }}
-                          className="w-full flex items-center gap-3 px-4 py-3 text-sm text-[rgb(var(--color-text-primary))] hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 transition-colors group"
-                        >
-                          <LogOut className="w-4 h-4 text-[rgb(var(--color-text-secondary))] group-hover:text-red-600 transition-colors" />
-                          Logout
-                        </button>
-                      </motion.div>
-                    </>
-                  )}
-                </AnimatePresence>
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Navigation Tabs */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 mt-4 sm:mt-6">
-        <div className="flex gap-2 border-b border-[rgb(var(--color-border-light))] overflow-x-auto">
-          <button
-            onClick={() => setActiveTab('campaigns')}
-            className={`px-4 sm:px-6 py-3 font-medium transition-all relative flex-shrink-0 whitespace-nowrap ${
-              activeTab === 'campaigns'
-                ? 'text-blue-600'
-                : 'text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))]'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <Briefcase className="w-4 h-4" />
-              Available Campaigns
-            </div>
-            {activeTab === 'campaigns' && (
-              <motion.div
-                layoutId="activeTab"
-                className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600"
-              />
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('profile')}
-            className={`px-4 sm:px-6 py-3 font-medium transition-all relative flex-shrink-0 whitespace-nowrap ${
-              activeTab === 'profile'
-                ? 'text-blue-600'
-                : 'text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))]'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <User className="w-4 h-4" />
-              My Profile
-            </div>
-            {activeTab === 'profile' && (
-              <motion.div
-                layoutId="activeTab"
-                className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600"
-              />
-            )}
-          </button>
-        </div>
-      </div>
+      <DashboardHeader
+        userType="influencer"
+        theme={theme}
+        toggleTheme={toggleTheme}
+        userName={profile.name || undefined}
+        userSubtitle="Influencer"
+        showBackButton={false}
+        onEditProfile={() => {
+          handleTabChange('profile');
+          setEditingProfile(true);
+        }}
+        onViewAppliedCampaigns={() => {
+          handleTabChange('applied');
+        }}
+      />
 
       {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8">
+        <InfluencerPageHeader
+          title={
+            activeTab === 'campaigns'
+              ? 'Available Campaigns'
+              : activeTab === 'applied'
+              ? 'Applied Campaigns'
+              : 'My Profile'
+          }
+          subtitle={
+            activeTab === 'campaigns'
+              ? campaignsLoading
+                ? 'Finding available campaigns...'
+                : `Browse ${filteredCampaigns.length} sponsorship ${
+                    filteredCampaigns.length === 1 ? 'opportunity' : 'opportunities'
+                  } across platforms`
+              : activeTab === 'applied'
+              ? `${appliedApplications.length} sponsorship ${appliedApplications.length === 1 ? 'application' : 'applications'} submitted`
+              : 'Manage your creator profile, metrics, and connected platforms'
+          }
+          activeTab={activeTab}
+          appliedCount={appliedApplications.length}
+          onTabChange={handleTabChange}
+        />
         <AnimatePresence mode="wait">
           {activeTab === 'campaigns' ? (
             <motion.div
@@ -551,252 +773,412 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
               exit={{ opacity: 0, y: -20 }}
               transition={{ duration: 0.3 }}
             >
-              {/* Search and Filter Bar */}
-              <div className="mb-6 space-y-4">
-                <div className="flex gap-4">
-                  <div className="flex-1 relative">
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))]" />
-                    <input
-                      type="text"
-                      placeholder="Search campaigns by title, brand, or description..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-12 pr-4 py-3 bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent placeholder:text-[rgb(var(--color-text-tertiary))]"
-                    />
+              {/* Search, Filter Bar & Controls */}
+              <div className="mb-8 space-y-4">
+                <div className="bg-[rgb(var(--color-background-secondary))] rounded-2xl p-4 sm:p-5 border border-[rgb(var(--color-border-light))] shadow-xs space-y-4">
+                  {/* Top row: Search input + Filter button + Saved toggle + Sort dropdown + View toggle */}
+                  <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                    {/* Search Field */}
+                    <div className="relative flex-1">
+                      <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[rgb(var(--color-text-tertiary))]" />
+                      <input
+                        type="text"
+                        placeholder="Search campaigns by title, brand, category, or description..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="w-full pl-11 pr-10 py-3 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder:text-[rgb(var(--color-text-tertiary))] text-sm transition-all"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-primary))] transition-colors"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Action Buttons */}
+                    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                      {/* Advanced Filters Toggle */}
+                      <motion.button
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.98 }}
+                        onClick={() => setShowFilters(!showFilters)}
+                        className={`px-4 py-3 rounded-xl text-sm font-semibold flex items-center gap-2 transition-all ${
+                          showFilters || activeFiltersCount > 0
+                            ? 'gradient-primary text-white shadow-primary-glow'
+                            : 'bg-[rgb(var(--color-background-primary))] text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))] border border-[rgb(var(--color-border-light))]'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-4 h-4" />
+                        <span>Filters</span>
+                        {activeFiltersCount > 0 && (
+                          <span className="w-5 h-5 rounded-full bg-white text-blue-600 text-xs flex items-center justify-center font-bold">
+                            {activeFiltersCount}
+                          </span>
+                        )}
+                      </motion.button>
+
+                      {/* Saved / Bookmarks toggle */}
+                      <motion.button
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.98 }}
+                        onClick={() => setOnlySaved(!onlySaved)}
+                        className={`px-4 py-3 rounded-xl text-sm font-semibold flex items-center gap-2 transition-all ${
+                          onlySaved
+                            ? 'bg-rose-500 text-white shadow-xs'
+                            : 'bg-[rgb(var(--color-background-primary))] text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))] border border-[rgb(var(--color-border-light))]'
+                        }`}
+                        title="Show saved campaigns"
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${onlySaved ? 'fill-current' : 'text-rose-500'}`}
+                        />
+                        <span className="hidden sm:inline">Saved</span>
+                        {savedCampaigns.length > 0 && (
+                          <span
+                            className={`text-xs px-1.5 py-0.5 rounded-full ${
+                              onlySaved
+                                ? 'bg-white text-rose-600 font-bold'
+                                : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 font-medium'
+                            }`}
+                          >
+                            {savedCampaigns.length}
+                          </span>
+                        )}
+                      </motion.button>
+
+                      {/* Sort By Dropdown */}
+                      <div className="relative flex-1 sm:flex-initial">
+                        <select
+                          value={sortBy}
+                          onChange={(e) => setSortBy(e.target.value)}
+                          className="w-full sm:w-auto appearance-none pl-3.5 pr-8 py-3 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                        >
+                          {SORT_OPTIONS.map((opt) => (
+                            <option
+                              key={opt.id}
+                              value={opt.id}
+                              className="bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-primary))]"
+                            >
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))] pointer-events-none" />
+                      </div>
+
+                      {/* View Mode Toggle: Grid vs List */}
+                      <div className="flex items-center bg-[rgb(var(--color-background-primary))] p-1 rounded-xl border border-[rgb(var(--color-border-light))]">
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('grid')}
+                          className={`p-2 rounded-lg transition-colors ${
+                            viewMode === 'grid'
+                              ? 'bg-[rgb(var(--color-background-secondary))] text-blue-600 shadow-2xs'
+                              : 'text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-primary))]'
+                          }`}
+                          title="Grid view"
+                        >
+                          <LayoutGrid className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('list')}
+                          className={`p-2 rounded-lg transition-colors ${
+                            viewMode === 'list'
+                              ? 'bg-[rgb(var(--color-background-secondary))] text-blue-600 shadow-2xs'
+                              : 'text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-primary))]'
+                          }`}
+                          title="List view"
+                        >
+                          <List className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <motion.button
-                    onClick={() => setShowFilters(!showFilters)}
-                    className={`px-6 py-3 rounded-xl flex items-center gap-2 font-medium transition-colors ${
-                      showFilters
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] hover:bg-[rgb(var(--color-background-tertiary))]'
-                    }`}
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                  >
-                    <Filter className="w-5 h-5" />
-                    Filters
-                  </motion.button>
+
+                  {/* Quick Platform Filter Pills */}
+                  <div className="pt-2 border-t border-[rgb(var(--color-border-light))]">
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar text-xs">
+                      <span className="text-[rgb(var(--color-text-tertiary))] font-medium whitespace-nowrap pl-1 pr-2">
+                        Platforms:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPlatform('all')}
+                        className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap transition-all ${
+                          selectedPlatform === 'all'
+                            ? 'gradient-primary text-white shadow-primary-glow'
+                            : 'bg-[rgb(var(--color-background-primary))] text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))] border border-[rgb(var(--color-border-light))]'
+                        }`}
+                      >
+                        All Platforms
+                      </button>
+                      {SOCIAL_PLATFORMS.map((platform) => {
+                        const isActive =
+                          selectedPlatform.toLowerCase() === platform.name.toLowerCase() ||
+                          selectedPlatform.toLowerCase() === platform.id.toLowerCase();
+                        return (
+                          <button
+                            key={platform.id}
+                            type="button"
+                            onClick={() => setSelectedPlatform(platform.id)}
+                            className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap flex items-center gap-1.5 transition-all ${
+                              isActive
+                                ? 'gradient-primary text-white shadow-primary-glow'
+                                : 'bg-[rgb(var(--color-background-primary))] text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))] border border-[rgb(var(--color-border-light))]'
+                            }`}
+                          >
+                            <PlatformIcon
+                              name={platform.id}
+                              className={`w-3.5 h-3.5 ${isActive ? 'text-white' : ''}`}
+                            />
+                            <span>{platform.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Quick Category Filter Pills */}
+                  <div className="pt-2 border-t border-[rgb(var(--color-border-light))]">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
+                      <span className="text-[rgb(var(--color-text-tertiary))] font-medium whitespace-nowrap pl-1 pr-2">
+                        Category:
+                      </span>
+                      {CATEGORIES.map((cat) => {
+                        const isActive = selectedCategory.toLowerCase() === cat.id.toLowerCase();
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setSelectedCategory(cat.id)}
+                            className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap transition-all ${
+                              isActive
+                                ? 'gradient-primary text-white shadow-primary-glow'
+                                : 'bg-[rgb(var(--color-background-primary))] text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))] border border-[rgb(var(--color-border-light))]'
+                            }`}
+                          >
+                            {cat.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Expandable Advanced Filters Drawer */}
+                  <AnimatePresence>
+                    {showFilters && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.25 }}
+                        className="overflow-hidden pt-3 border-t border-[rgb(var(--color-border-light))]"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 rounded-xl bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))]">
+                          {/* Budget Range */}
+                          <div>
+                            <label className="block text-xs font-semibold text-[rgb(var(--color-text-secondary))] mb-1.5">
+                              Budget Range
+                            </label>
+                            <div className="relative">
+                              <select
+                                value={selectedBudgetRange}
+                                onChange={(e) => setSelectedBudgetRange(e.target.value)}
+                                className="w-full appearance-none pl-3 pr-8 py-2 bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                              >
+                                {BUDGET_RANGES.map((r) => (
+                                  <option
+                                    key={r.id}
+                                    value={r.id}
+                                    className="bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-primary))]"
+                                  >
+                                    {r.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[rgb(var(--color-text-tertiary))] pointer-events-none" />
+                            </div>
+                          </div>
+
+                          {/* Campaign Type */}
+                          <div>
+                            <label className="block text-xs font-semibold text-[rgb(var(--color-text-secondary))] mb-1.5">
+                              Campaign Type
+                            </label>
+                            <div className="relative">
+                              <select
+                                value={selectedCampaignType}
+                                onChange={(e) => setSelectedCampaignType(e.target.value)}
+                                className="w-full appearance-none pl-3 pr-8 py-2 bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                              >
+                                {CAMPAIGN_TYPES.map((t) => (
+                                  <option
+                                    key={t.id}
+                                    value={t.id}
+                                    className="bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-primary))]"
+                                  >
+                                    {t.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[rgb(var(--color-text-tertiary))] pointer-events-none" />
+                            </div>
+                          </div>
+
+                          {/* Hide Applied Toggle */}
+                          <div>
+                            <label className="block text-xs font-semibold text-[rgb(var(--color-text-secondary))] mb-1.5">
+                              Application Status
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setHideApplied(!hideApplied)}
+                              className={`w-full py-2 px-3 rounded-lg text-xs font-medium flex items-center justify-between border transition-all ${
+                                hideApplied
+                                  ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30'
+                                  : 'bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-secondary))] border-[rgb(var(--color-border-light))]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <CheckCircle className="w-3.5 h-3.5 text-blue-500" />
+                                Hide Already Applied
+                              </span>
+                              <span
+                                className={`w-4 h-4 rounded flex items-center justify-center text-2xs ${
+                                  hideApplied ? 'bg-blue-600 text-white' : 'border border-[rgb(var(--color-border-medium))]'
+                                }`}
+                              >
+                                {hideApplied && '✓'}
+                              </span>
+                            </button>
+                          </div>
+
+                          {/* Reset Button */}
+                          <div className="flex items-end">
+                            <button
+                              type="button"
+                              onClick={resetAllFilters}
+                              className="w-full py-2 px-3 rounded-lg text-xs font-semibold text-[rgb(var(--color-text-secondary))] hover:text-red-500 hover:bg-red-500/10 border border-dashed border-[rgb(var(--color-border-light))] flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Reset All Filters
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
-                {/* Filter Panel */}
-                <AnimatePresence>
-                  {showFilters && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="bg-[rgb(var(--color-background-secondary))] rounded-xl border border-[rgb(var(--color-border-light))] overflow-hidden"
+                {/* Active Filter Badges Bar */}
+                {activeFiltersCount > 0 && (
+                  <div className="flex items-center gap-2 flex-wrap text-xs pt-1">
+                    <span className="text-[rgb(var(--color-text-tertiary))] font-medium">Active:</span>
+                    {selectedCategory !== 'all' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium border border-blue-500/20">
+                        Category: {CATEGORIES.find((c) => c.id.toLowerCase() === selectedCategory.toLowerCase())?.label || selectedCategory}
+                        <button type="button" onClick={() => setSelectedCategory('all')}>
+                          <X className="w-3 h-3 hover:text-blue-800" />
+                        </button>
+                      </span>
+                    )}
+                    {selectedPlatform !== 'all' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium border border-blue-500/20">
+                        Platform: {normalizePlatformName(selectedPlatform)}
+                        <button type="button" onClick={() => setSelectedPlatform('all')}>
+                          <X className="w-3 h-3 hover:text-blue-800" />
+                        </button>
+                      </span>
+                    )}
+                    {selectedBudgetRange !== 'All' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium border border-blue-500/20">
+                        Budget: {BUDGET_RANGES.find((r) => r.id === selectedBudgetRange)?.label}
+                        <button type="button" onClick={() => setSelectedBudgetRange('All')}>
+                          <X className="w-3 h-3 hover:text-blue-800" />
+                        </button>
+                      </span>
+                    )}
+                    {selectedCampaignType !== 'All' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium border border-blue-500/20">
+                        Type: {CAMPAIGN_TYPES.find((t) => t.id === selectedCampaignType)?.label}
+                        <button type="button" onClick={() => setSelectedCampaignType('All')}>
+                          <X className="w-3 h-3 hover:text-blue-800" />
+                        </button>
+                      </span>
+                    )}
+                    {onlySaved && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 font-medium border border-rose-500/20">
+                        Saved Only
+                        <button type="button" onClick={() => setOnlySaved(false)}>
+                          <X className="w-3 h-3 hover:text-rose-800" />
+                        </button>
+                      </span>
+                    )}
+                    {hideApplied && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium border border-blue-500/20">
+                        Hide Applied
+                        <button type="button" onClick={() => setHideApplied(false)}>
+                          <X className="w-3 h-3 hover:text-blue-800" />
+                        </button>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="text-xs text-[rgb(var(--color-text-secondary))] hover:text-red-500 underline ml-1"
                     >
-                      <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
-                        {/* Category Filter */}
-                        <div>
-                          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Category</label>
-                          <select
-                            value={selectedCategory}
-                            onChange={(e) => setSelectedCategory(e.target.value)}
-                            className="w-full px-4 py-2 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          >
-                            {categories.map(cat => (
-                              <option key={cat} value={cat}>
-                                {cat.charAt(0).toUpperCase() + cat.slice(1)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {/* Platform Filter */}
-                        <div>
-                          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Platform</label>
-                          <select
-                            value={selectedPlatform}
-                            onChange={(e) => setSelectedPlatform(e.target.value)}
-                            className="w-full px-4 py-2 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          >
-                            {platforms.map(platform => (
-                              <option key={platform} value={platform}>
-                                {platform.charAt(0).toUpperCase() + platform.slice(1)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {/* Budget Filter */}
-                        <div>
-                          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Budget Range</label>
-                          <select
-                            value={budgetRange}
-                            onChange={(e) => setBudgetRange(e.target.value)}
-                            className="w-full px-4 py-2 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          >
-                            {budgetRanges.map(range => (
-                              <option key={range} value={range}>
-                                {range.charAt(0).toUpperCase() + range.slice(1)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                      Clear all
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Results Count */}
-              <div className="mb-6 flex items-center justify-between">
+              {/* Results Count & Saved Filter Link */}
+              <div className="mb-6 flex items-center justify-between text-sm">
                 <p className="text-[rgb(var(--color-text-secondary))]">
-                  <span className="font-semibold text-[rgb(var(--color-text-primary))]">{filteredCampaigns.length}</span> campaigns found
+                  Showing <span className="font-semibold text-[rgb(var(--color-text-primary))]">{filteredCampaigns.length}</span> {filteredCampaigns.length === 1 ? 'campaign' : 'campaigns'}
+                  {activeFiltersCount > 0 && <span className="text-[rgb(var(--color-text-tertiary))] ml-1.5">(filtered)</span>}
                 </p>
                 {savedCampaigns.length > 0 && (
-                  <button className="text-blue-600 hover:text-blue-700 flex items-center gap-2">
-                    <Heart className="w-4 h-4 fill-blue-600" />
-                    {savedCampaigns.length} Saved
+                  <button
+                    type="button"
+                    onClick={() => setOnlySaved(!onlySaved)}
+                    className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all ${
+                      onlySaved
+                        ? 'bg-rose-500/10 text-rose-600 border-rose-500/30'
+                        : 'text-[rgb(var(--color-text-secondary))] hover:text-rose-500 border-transparent'
+                    }`}
+                  >
+                    <Heart className={`w-3.5 h-3.5 ${onlySaved ? 'fill-rose-500 text-rose-500' : 'text-rose-500'}`} />
+                    <span>{savedCampaigns.length} Saved</span>
                   </button>
                 )}
               </div>
 
-              {/* Campaign Grid */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Campaign Cards List / Grid */}
+              <div className={viewMode === 'grid' ? 'grid grid-cols-1 lg:grid-cols-2 gap-6' : 'grid grid-cols-1 gap-4'}>
                 {filteredCampaigns.map((campaign) => (
-                  <motion.div
+                  <CampaignCard
                     key={campaign.id}
-                    layout
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    className="bg-[rgb(var(--color-background-secondary))] rounded-2xl border border-[rgb(var(--color-border-light))] overflow-hidden hover:shadow-xl transition-shadow"
-                  >
-                    {/* Card Header */}
-                    <div className="p-6 border-b border-[rgb(var(--color-border-light))]">
-                      <div className="flex items-start justify-between mb-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-12 h-12 bg-gradient-to-br from-blue-100 to-purple-100 rounded-xl flex items-center justify-center text-2xl overflow-hidden">
-                            {campaign.brandLogo
-                              ? <img src={campaign.brandLogo} alt="Brand logo" className="w-full h-full object-cover" />
-                              : '🎯'}
-                          </div>
-                          <div>
-                            <h3 className="font-semibold text-[rgb(var(--color-text-primary))]">{campaign.brandName}</h3>
-                            <p className="text-sm text-[rgb(var(--color-text-secondary))]">{campaign.category}</p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {getStatusBadge(campaign.status)}
-                          <motion.button
-                            whileHover={{ scale: 1.1 }}
-                            whileTap={{ scale: 0.9 }}
-                            onClick={() => handleToggleSave(campaign.id)}
-                            className="p-2 hover:bg-[rgb(var(--color-background-tertiary))] rounded-lg transition-colors"
-                          >
-                            <Heart 
-                              className={`w-5 h-5 transition-colors ${
-                                savedCampaigns.includes(campaign.id)
-                                  ? 'fill-red-500 text-red-500'
-                                  : 'text-[rgb(var(--color-text-tertiary))]'
-                              }`}
-                            />
-                          </motion.button>
-                        </div>
-                      </div>
-
-                      <h4 className="font-semibold text-[rgb(var(--color-text-primary))] mb-2">{campaign.title}</h4>
-                      <p className="text-[rgb(var(--color-text-secondary))] text-sm line-clamp-2">{campaign.description}</p>
-                    </div>
-
-                    {/* Card Body */}
-                    <div className="p-6 space-y-4">
-                      {/* Campaign Details */}
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="flex items-center gap-2 text-sm">
-                          <DollarSign className="w-4 h-4 text-green-600" />
-                          <span className="text-[rgb(var(--color-text-secondary))]">Budget:</span>
-                          <span className="font-semibold text-[rgb(var(--color-text-primary))]">{campaign.budget}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-sm">
-                          <Clock className="w-4 h-4 text-blue-600" />
-                          <span className="text-[rgb(var(--color-text-secondary))]">Duration:</span>
-                          <span className="font-semibold text-[rgb(var(--color-text-primary))]">{campaign.duration}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-sm">
-                          <MapPin className="w-4 h-4 text-red-600" />
-                          <span className="text-[rgb(var(--color-text-secondary))]">Location:</span>
-                          <span className="font-semibold text-[rgb(var(--color-text-primary))]">{campaign.location}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-sm">
-                          <Users className="w-4 h-4 text-purple-600" />
-                          <span className="text-[rgb(var(--color-text-secondary))]">Applicants:</span>
-                          <span className="font-semibold text-[rgb(var(--color-text-primary))]">{campaign.applicants}</span>
-                        </div>
-                      </div>
-
-                      {/* Platforms */}
-                      <div>
-                        <p className="text-sm text-[rgb(var(--color-text-secondary))] mb-2">Platforms:</p>
-                        <div className="flex gap-2">
-                          {campaign.platform.map(platform => (
-                            <div key={platform} className="px-3 py-1.5 bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))] rounded-lg flex items-center gap-1.5 text-sm text-[rgb(var(--color-text-primary))]">
-                              {getPlatformIcon(platform)}
-                              <span className="capitalize">{platform}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Requirements */}
-                      <div>
-                        <p className="text-sm text-[rgb(var(--color-text-secondary))] mb-2">Requirements:</p>
-                        <div className="flex flex-wrap gap-2">
-                          <span className="px-3 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs">
-                            {campaign.requirements.minFollowers} followers
-                          </span>
-                          <span className="px-3 py-1 bg-green-50 text-green-700 rounded-lg text-xs">
-                            {campaign.requirements.engagement} engagement
-                          </span>
-                          {campaign.requirements.niche.map(niche => (
-                            <span key={niche} className="px-3 py-1 bg-purple-50 text-purple-700 rounded-lg text-xs">
-                              {niche}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Deadline */}
-                      <div className="flex items-center justify-between pt-4 border-t border-[rgb(var(--color-border-light))]">
-                        <div className="flex items-center gap-2 text-sm text-[rgb(var(--color-text-secondary))]">
-                          <Calendar className="w-4 h-4" />
-                          <span>Deadline: {new Date(campaign.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Card Footer */}
-                    <div className="px-6 py-4 bg-[rgb(var(--color-background-tertiary))] flex gap-3">
-                      <motion.button
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                        className="flex-1 py-2.5 bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-xl hover:bg-[rgb(var(--color-background-primary))] transition-colors font-medium flex items-center justify-center gap-2"
-                        onClick={() => {
-                          setSelectedCampaign(campaign);
-                          setShowDetailsModal(true);
-                        }}
-                      >
-                        <Eye className="w-4 h-4" />
-                        View Details
-                      </motion.button>
-                      <motion.button
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                        className="flex-1 py-2.5 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-xl hover:from-blue-700 hover:to-purple-700 transition-colors font-medium flex items-center justify-center gap-2"
-                        onClick={() => {
-                          setSelectedCampaign(campaign);
-                          setShowApplicationModal(true);
-                        }}
-                      >
-                        <Send className="w-4 h-4" />
-                        Apply Now
-                      </motion.button>
-                    </div>
-                  </motion.div>
+                    campaign={campaign.rawCampaign || campaign}
+                    role="influencer"
+                    isSaved={savedCampaigns.includes(campaign.id)}
+                    hasApplied={appliedCampaignIds.includes(campaign.id)}
+                    onToggleSave={() => handleToggleSave(campaign.id)}
+                    onViewDetails={() => {
+                      setSelectedCampaign(campaign);
+                      setShowDetailsModal(true);
+                    }}
+                    onApply={() => {
+                      setSelectedCampaign(campaign);
+                      setShowApplicationModal(true);
+                    }}
+                  />
                 ))}
               </div>
 
@@ -813,10 +1195,403 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                 <div className="text-center py-16 text-[rgb(var(--color-text-secondary))]">Loading campaigns...</div>
               )}
               {!campaignsLoading && filteredCampaigns.length === 0 && (
-                <div className="text-center py-16">
+                <div className="text-center py-16 bg-[rgb(var(--color-background-secondary))] rounded-2xl border border-[rgb(var(--color-border-light))] p-8">
                   <Briefcase className="w-16 h-16 text-[rgb(var(--color-text-tertiary))] mx-auto mb-4" />
-                  <p className="text-[rgb(var(--color-text-secondary))] text-lg">No campaigns found</p>
-                  <p className="text-[rgb(var(--color-text-tertiary))] text-sm mt-2">Try adjusting your filters or search query</p>
+                  <h3 className="text-lg font-bold text-[rgb(var(--color-text-primary))]">No campaigns found</h3>
+                  <p className="text-[rgb(var(--color-text-secondary))] text-sm mt-1 max-w-md mx-auto">
+                    No campaigns matched your current search keywords or active filter criteria.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="mt-5 inline-flex items-center gap-2 px-4 py-2 bg-[rgb(var(--color-background-primary))] hover:bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))] rounded-xl text-xs font-semibold text-[rgb(var(--color-text-primary))] transition-colors shadow-2xs"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset all filters</span>
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          ) : activeTab === 'applied' ? (
+            <motion.div
+              key="applied"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.3 }}
+              className="space-y-6"
+            >
+              {/* Error banner */}
+              {appliedError && (
+                <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-600 dark:text-red-400 text-sm flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{appliedError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={fetchMyApplications}
+                    className="underline text-xs font-semibold ml-2 hover:opacity-80 flex-shrink-0"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+
+              {/* Controls Bar: Search & Status Filters */}
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+                  <div className="flex-1 relative">
+                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--color-text-tertiary))]" />
+                    <input
+                      type="text"
+                      placeholder="Search applied campaigns by title, brand, or pitch..."
+                      value={appliedSearchQuery}
+                      onChange={(e) => setAppliedSearchQuery(e.target.value)}
+                      className="w-full pl-11 pr-10 py-3 text-sm bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder:text-[rgb(var(--color-text-tertiary))]"
+                    />
+                    {appliedSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setAppliedSearchQuery('')}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[rgb(var(--color-text-tertiary))] hover:text-[rgb(var(--color-text-primary))]"
+                        aria-label="Clear search"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={fetchMyApplications}
+                      disabled={appliedLoading}
+                      title="Refresh applied campaigns"
+                      className="px-4 py-3 rounded-xl border border-[rgb(var(--color-border-light))] bg-[rgb(var(--color-background-secondary))] hover:bg-[rgb(var(--color-background-tertiary))] text-[rgb(var(--color-text-secondary))] hover:text-[rgb(var(--color-text-primary))] text-xs font-semibold flex items-center gap-2 transition-all disabled:opacity-50 shadow-2xs"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${appliedLoading ? 'animate-spin text-blue-500' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Status Tabs */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAppliedStatusFilter('all')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                      appliedStatusFilter === 'all'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-secondary))] hover:bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))]'
+                    }`}
+                  >
+                    <span>All Applications</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-2xs ${
+                        appliedStatusFilter === 'all'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[rgb(var(--color-background-tertiary))] text-[rgb(var(--color-text-tertiary))]'
+                      }`}
+                    >
+                      {appliedApplications.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAppliedStatusFilter('pending')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                      appliedStatusFilter === 'pending'
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : 'bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-secondary))] hover:bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        appliedStatusFilter === 'pending' ? 'bg-white' : 'bg-amber-500'
+                      }`}
+                    />
+                    <span>Pending Review</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-2xs ${
+                        appliedStatusFilter === 'pending'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[rgb(var(--color-background-tertiary))] text-[rgb(var(--color-text-tertiary))]'
+                      }`}
+                    >
+                      {pendingCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAppliedStatusFilter('accepted')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                      appliedStatusFilter === 'accepted'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-secondary))] hover:bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        appliedStatusFilter === 'accepted' ? 'bg-white' : 'bg-emerald-500'
+                      }`}
+                    />
+                    <span>Accepted</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-2xs ${
+                        appliedStatusFilter === 'accepted'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[rgb(var(--color-background-tertiary))] text-[rgb(var(--color-text-tertiary))]'
+                      }`}
+                    >
+                      {acceptedCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAppliedStatusFilter('rejected')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                      appliedStatusFilter === 'rejected'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-secondary))] hover:bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        appliedStatusFilter === 'rejected' ? 'bg-white' : 'bg-rose-500'
+                      }`}
+                    />
+                    <span>Declined</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-2xs ${
+                        appliedStatusFilter === 'rejected'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[rgb(var(--color-background-tertiary))] text-[rgb(var(--color-text-tertiary))]'
+                      }`}
+                    >
+                      {rejectedCount}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Applied Campaigns List */}
+              {appliedLoading && appliedApplications.length === 0 ? (
+                <div className="text-center py-20 text-[rgb(var(--color-text-secondary))]">
+                  <RefreshCw className="w-8 h-8 animate-spin mx-auto mb-3 text-blue-500" />
+                  <p className="text-sm font-medium">Loading your applied campaigns...</p>
+                </div>
+              ) : appliedApplications.length === 0 ? (
+                <div className="text-center py-20 bg-[rgb(var(--color-background-secondary))] rounded-2xl border border-[rgb(var(--color-border-light))] p-8">
+                  <ClipboardList className="w-16 h-16 text-[rgb(var(--color-text-tertiary))] mx-auto mb-4" />
+                  <h3 className="text-lg font-bold text-[rgb(var(--color-text-primary))]">No applications yet</h3>
+                  <p className="text-[rgb(var(--color-text-secondary))] text-sm mt-1 max-w-md mx-auto">
+                    Explore available campaigns and submit your pitch to brands looking for creators like you.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('campaigns')}
+                    className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors"
+                  >
+                    <Briefcase className="w-4 h-4" />
+                    <span>Browse Campaigns</span>
+                  </button>
+                </div>
+              ) : filteredAppliedApplications.length === 0 ? (
+                <div className="text-center py-16 bg-[rgb(var(--color-background-secondary))] rounded-2xl border border-[rgb(var(--color-border-light))] p-8">
+                  <Search className="w-12 h-12 text-[rgb(var(--color-text-tertiary))] mx-auto mb-3" />
+                  <h3 className="text-base font-bold text-[rgb(var(--color-text-primary))]">No applications found</h3>
+                  <p className="text-[rgb(var(--color-text-secondary))] text-sm mt-1">
+                    No applied campaigns match your active search or filter.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppliedSearchQuery('');
+                      setAppliedStatusFilter('all');
+                    }}
+                    className="mt-4 px-4 py-2 bg-[rgb(var(--color-background-primary))] hover:bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))] rounded-xl text-xs font-semibold text-[rgb(var(--color-text-primary))] transition-colors"
+                  >
+                    Reset filters
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4">
+                  {filteredAppliedApplications.map((app) => {
+                    const brandName = app.campaign?.brand?.brandName || 'Brand';
+                    const logoUrl = app.campaign?.brand?.logoUrl;
+                    const isPending = app.status === 'pending';
+                    const isAccepted = app.status === 'accepted';
+                    const isRejected = app.status === 'rejected' || app.status === 'declined';
+                    const isExpired = app.status === 'expired';
+
+                    return (
+                      <div
+                        key={app.id}
+                        className="p-5 sm:p-6 bg-[rgb(var(--color-background-secondary))] rounded-2xl border border-[rgb(var(--color-border-light))] hover:border-[rgb(var(--color-border-medium))] shadow-xs hover:shadow-md transition-all space-y-4"
+                      >
+                        {/* Top Header: Brand Info & Status */}
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                          <div className="flex items-start gap-3.5 sm:gap-4 min-w-0">
+                            {/* Brand Logo / Initial */}
+                            <div className="w-12 h-12 rounded-xl flex-shrink-0 overflow-hidden border border-[rgb(var(--color-border-light))] bg-[rgb(var(--color-background-tertiary))] flex items-center justify-center">
+                              {logoUrl ? (
+                                <img
+                                  src={logoUrl}
+                                  alt={brandName}
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    (e.target as HTMLElement).style.display = 'none';
+                                  }}
+                                />
+                              ) : (
+                                <div className="w-full h-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-lg shadow-xs">
+                                  {brandName.charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Campaign and Brand Title */}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-2xs font-bold uppercase tracking-wider text-[rgb(var(--color-text-tertiary))]">
+                                {brandName}
+                              </div>
+                              <h3
+                                onClick={() => app.campaign?.id && handleViewAppliedCampaignDetails(app.campaign.id)}
+                                className="font-bold text-base sm:text-lg text-[rgb(var(--color-text-primary))] hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer transition-colors truncate mt-0.5"
+                                title={app.campaign?.title || 'View campaign details'}
+                              >
+                                {app.campaign?.title || 'Campaign'}
+                              </h3>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-[rgb(var(--color-text-secondary))] mt-1.5">
+                                {app.campaign?.category && (
+                                  <span className="px-2 py-0.5 rounded-md bg-[rgb(var(--color-background-tertiary))] text-[rgb(var(--color-text-secondary))] font-medium">
+                                    {app.campaign.category}
+                                  </span>
+                                )}
+                                {app.createdAt && (
+                                  <span className="flex items-center gap-1 text-[rgb(var(--color-text-tertiary))]">
+                                    <Clock className="w-3.5 h-3.5" />
+                                    Applied {formatRelativeTime(app.createdAt)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Status Badge */}
+                          <div className="flex items-center self-start sm:self-auto flex-shrink-0">
+                            {isAccepted && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                                Accepted
+                              </span>
+                            )}
+                            {isRejected && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20">
+                                <XCircle className="w-3.5 h-3.5 text-rose-500" />
+                                Declined
+                              </span>
+                            )}
+                            {isExpired && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-500/10 text-gray-700 dark:text-gray-400 border border-gray-500/20">
+                                <AlertCircle className="w-3.5 h-3.5 text-gray-400" />
+                                Expired
+                              </span>
+                            )}
+                            {isPending && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                Pending Review
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Campaign Description (if available) */}
+                        {app.campaign?.description && (
+                          <p className="text-xs sm:text-sm text-[rgb(var(--color-text-secondary))] line-clamp-2 leading-relaxed">
+                            {app.campaign.description}
+                          </p>
+                        )}
+
+                        {/* Proposal specs chips */}
+                        {(app.proposedPrice || app.timeline || app.deliverables || app.campaign?.budget) && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {app.proposedPrice ? (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs font-semibold text-blue-700 dark:text-blue-400">
+                                <DollarSign className="w-3.5 h-3.5 text-blue-500" />
+                                <span>Proposed Rate: {app.proposedPrice}</span>
+                              </span>
+                            ) : app.campaign?.budget ? (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-xs font-medium text-[rgb(var(--color-text-secondary))]">
+                                <DollarSign className="w-3.5 h-3.5 text-[rgb(var(--color-text-tertiary))]" />
+                                <span>Campaign Budget: {app.campaign.budget}</span>
+                              </span>
+                            ) : null}
+
+                            {app.timeline && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-xs font-medium text-[rgb(var(--color-text-secondary))]">
+                                <Calendar className="w-3.5 h-3.5 text-[rgb(var(--color-text-tertiary))]" />
+                                <span>Timeline: {app.timeline}</span>
+                              </span>
+                            )}
+
+                            {app.deliverables && (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-xs font-medium text-[rgb(var(--color-text-secondary))]">
+                                <Layers className="w-3.5 h-3.5 text-[rgb(var(--color-text-tertiary))]" />
+                                <span>Deliverables: {app.deliverables}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Pitch / Cover Letter block */}
+                        {app.coverLetter && (
+                          <div className="p-3.5 rounded-xl bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] space-y-1">
+                            <div className="text-2xs font-bold uppercase tracking-wider text-[rgb(var(--color-text-tertiary))] flex items-center gap-1">
+                              <Send className="w-3 h-3 text-blue-500" />
+                              <span>Your Pitch</span>
+                            </div>
+                            <p className="text-xs sm:text-sm text-[rgb(var(--color-text-secondary))] leading-relaxed line-clamp-3 whitespace-pre-line">
+                              {app.coverLetter}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Footer Actions */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[rgb(var(--color-border-light))]">
+                          {isAccepted ? (
+                            <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>Brand accepted your application! Prepare your deliverables.</span>
+                            </div>
+                          ) : isPending ? (
+                            <div className="flex items-center gap-1.5 text-xs text-[rgb(var(--color-text-tertiary))]">
+                              <Clock className="w-3.5 h-3.5" />
+                              <span>Under review by {brandName}</span>
+                            </div>
+                          ) : (
+                            <div />
+                          )}
+
+                          {app.campaign?.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleViewAppliedCampaignDetails(app.campaign!.id)}
+                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[rgb(var(--color-background-primary))] hover:bg-blue-600 hover:text-white border border-[rgb(var(--color-border-light))] hover:border-transparent text-[rgb(var(--color-text-primary))] transition-all shadow-2xs self-end sm:self-auto"
+                            >
+                              <span>View Campaign Details</span>
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </motion.div>
@@ -829,15 +1604,14 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
               transition={{ duration: 0.3 }}
             >
               {/* Profile Management */}
-              <div className="max-w-4xl mx-auto">
-                {profileError && (
-                  <div className="mb-4 px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl text-red-700 dark:text-red-400 text-sm">
-                    {profileError}
-                  </div>
-                )}
-                {profileLoading ? (
-                  <div className="text-center py-12 text-[rgb(var(--color-text-secondary))]">Loading profile...</div>
-                ) : (
+              {profileError && (
+                <div className="mb-4 px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl text-red-700 dark:text-red-400 text-sm">
+                  {profileError}
+                </div>
+              )}
+              {profileLoading ? (
+                <div className="text-center py-12 text-[rgb(var(--color-text-secondary))]">Loading profile...</div>
+              ) : (
                 <div className="bg-[rgb(var(--color-background-secondary))] rounded-2xl border border-[rgb(var(--color-border-light))] overflow-hidden">
                   {/* Profile Header */}
                   <div className="relative h-48 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500">
@@ -847,14 +1621,26 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                   <div className="px-8 pb-8">
                     {/* Profile Image */}
                     <div className="relative -mt-20 mb-6">
-                      <div className="w-32 h-32 bg-gradient-to-br from-blue-400 to-purple-500 rounded-full border-4 border-[rgb(var(--color-background-secondary))] flex items-center justify-center shadow-xl">
-                        <User className="w-16 h-16 text-white" />
+                      <div className="w-32 h-32 bg-gradient-to-br from-blue-400 to-purple-500 rounded-full border-4 border-[rgb(var(--color-background-secondary))] flex items-center justify-center shadow-xl overflow-hidden">
+                        {profile.logoUrl ? (
+                          <img
+                            src={profile.logoUrl}
+                            alt="Influencer profile"
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              (e.target as HTMLElement).style.display = 'none';
+                            }}
+                          />
+                        ) : (
+                          <User className="w-16 h-16 text-white" />
+                        )}
                       </div>
                       {editingProfile && (
                         <motion.button
                           whileHover={{ scale: 1.1 }}
                           whileTap={{ scale: 0.9 }}
                           className="absolute bottom-0 right-0 w-10 h-10 bg-blue-600 text-white rounded-full flex items-center justify-center shadow-lg"
+                          title="Change logo URL below"
                         >
                           <Camera className="w-5 h-5" />
                         </motion.button>
@@ -944,15 +1730,29 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Website</label>
-                        <input
-                          type="url"
-                          value={profile.website}
-                          onChange={(e) => setProfile((prev) => ({...prev, website: e.target.value}))}
-                          disabled={!editingProfile}
-                          className="w-full px-4 py-2 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                        />
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Website</label>
+                          <input
+                            type="url"
+                            value={profile.website}
+                            onChange={(e) => setProfile((prev) => ({...prev, website: e.target.value}))}
+                            disabled={!editingProfile}
+                            placeholder="https://yourportfolio.com"
+                            className="w-full px-4 py-2 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Logo URL</label>
+                          <input
+                            type="url"
+                            value={profile.logoUrl}
+                            onChange={(e) => setProfile((prev) => ({...prev, logoUrl: e.target.value}))}
+                            disabled={!editingProfile}
+                            placeholder="https://example.com/logo.png"
+                            className="w-full px-4 py-2 bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-primary))] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                          />
+                        </div>
                       </div>
 
                       <div>
@@ -977,8 +1777,8 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                             <div key={p.platform} className="p-4 bg-[rgb(var(--color-background-primary))] rounded-xl border border-[rgb(var(--color-border-light))]">
                               <div className="flex items-center justify-between mb-2">
                                 <div className="flex items-center gap-2">
-                                  {getPlatformIcon(p.platform)}
-                                  <span className="text-sm text-[rgb(var(--color-text-secondary))] capitalize">{p.platform}</span>
+                                  <PlatformIcon name={p.platform} className="w-4 h-4" />
+                                  <span className="text-sm font-semibold text-[rgb(var(--color-text-primary))]">{normalizePlatformName(p.platform)}</span>
                                 </div>
                                 {editingProfile && (
                                   <button
@@ -1008,22 +1808,27 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                             </div>
                           ))}
                           {editingProfile && (() => {
-                            const ALL_PLATFORMS = ['instagram', 'youtube', 'twitter', 'facebook', 'tiktok', 'linkedin'];
-                            const added = new Set(profile.platforms.map((p) => p.platform));
-                            const available = ALL_PLATFORMS.filter((p) => !added.has(p));
+                            const added = new Set(profile.platforms.map((p) => normalizePlatformId(p.platform)));
+                            const available = SOCIAL_PLATFORMS.filter((p) => !added.has(p.id));
                             if (available.length === 0) return null;
                             return (
                               <div className="p-4 border-2 border-dashed border-[rgb(var(--color-border-light))] rounded-xl flex flex-col items-center justify-center">
                                 <select
-                                  className="w-full text-sm px-2 py-1 bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] rounded text-[rgb(var(--color-text-primary))] focus:outline-none"
+                                  className="w-full text-sm px-2 py-1 bg-[rgb(var(--color-background-secondary))] border border-[rgb(var(--color-border-light))] rounded text-[rgb(var(--color-text-primary))] focus:outline-none cursor-pointer"
                                   value=""
                                   onChange={(e) => {
                                     if (!e.target.value) return;
                                     setProfile((prev) => ({ ...prev, platforms: [...prev.platforms, { platform: e.target.value, followers: '', engagementRate: '' }] }));
                                   }}
                                 >
-                                  <option value="">+ Add platform</option>
-                                  {available.map((p) => <option key={p} value={p}>{p}</option>)}
+                                  <option value="" className="bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-primary))]">
+                                    + Add platform
+                                  </option>
+                                  {available.map((p) => (
+                                    <option key={p.id} value={p.id} className="bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-primary))]">
+                                      {p.name}
+                                    </option>
+                                  ))}
                                 </select>
                               </div>
                             );
@@ -1050,12 +1855,13 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                       {/* Categories / Niches */}
                       <div>
                         <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">Content Categories</label>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-2 items-center">
                           {profile.categories.map((category) => (
-                            <span key={category} className="px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded-lg flex items-center gap-2">
+                            <span key={category} className="px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded-lg flex items-center gap-2 text-sm font-medium">
                               {category}
                               {editingProfile && (
                                 <button
+                                  type="button"
                                   onClick={() => setProfile((prev) => ({ ...prev, categories: prev.categories.filter((c) => c !== category) }))}
                                   className="hover:text-blue-900 dark:hover:text-blue-200"
                                 >
@@ -1070,15 +1876,21 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                             if (available.length === 0) return null;
                             return (
                               <select
-                                className="px-3 py-2 border-2 border-dashed border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-secondary))] rounded-lg bg-transparent focus:outline-none hover:border-blue-500 hover:text-blue-500 transition-colors text-sm"
+                                className="px-3 py-2 border-2 border-dashed border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-secondary))] rounded-lg bg-[rgb(var(--color-background-secondary))] focus:outline-none hover:border-blue-500 hover:text-blue-500 transition-colors text-sm cursor-pointer"
                                 value=""
                                 onChange={(e) => {
                                   if (!e.target.value) return;
                                   setProfile((prev) => ({ ...prev, categories: [...prev.categories, e.target.value] }));
                                 }}
                               >
-                                <option value="">+ Add Category</option>
-                                {available.map((n) => <option key={n} value={n}>{n}</option>)}
+                                <option value="" className="bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-primary))]">
+                                  + Add Category
+                                </option>
+                                {available.map((n) => (
+                                  <option key={n} value={n} className="bg-[rgb(var(--color-background-secondary))] text-[rgb(var(--color-text-primary))]">
+                                    {n}
+                                  </option>
+                                ))}
                               </select>
                             );
                           })()}
@@ -1087,172 +1899,23 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                     </div>
                   </div>
                 </div>
-                )}
-              </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
+      </main>
 
       {/* Campaign Details Modal */}
-      <AnimatePresence>
-        {showDetailsModal && selectedCampaign && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-            onClick={() => setShowDetailsModal(false)}
-          >
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--color-background-secondary))] rounded-2xl border border-[rgb(var(--color-border-light))] w-full max-w-3xl max-h-[90vh] overflow-y-auto"
-            >
-              <div className="sticky top-0 bg-[rgb(var(--color-background-secondary))] border-b border-[rgb(var(--color-border-light))] px-8 py-6 z-10">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-bold text-[rgb(var(--color-text-primary))]">Campaign Details</h2>
-                  <motion.button
-                    whileHover={{ scale: 1.1 }}
-                    whileTap={{ scale: 0.9 }}
-                    onClick={() => setShowDetailsModal(false)}
-                    className="p-2 hover:bg-[rgb(var(--color-background-tertiary))] rounded-lg transition-colors"
-                  >
-                    <X className="w-5 h-5 text-[rgb(var(--color-text-secondary))]" />
-                  </motion.button>
-                </div>
-              </div>
-
-              <div className="p-8 space-y-6">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 bg-gradient-to-br from-blue-100 to-purple-100 rounded-xl flex items-center justify-center text-3xl overflow-hidden">
-                    {selectedCampaign.brandLogo
-                      ? <img src={selectedCampaign.brandLogo} alt="Brand logo" className="w-full h-full object-cover" />
-                      : '🎯'}
-                  </div>
-                  <div className="flex-1">
-                    <h3 className="text-xl font-semibold text-[rgb(var(--color-text-primary))]">{selectedCampaign.brandName}</h3>
-                    <p className="text-sm text-[rgb(var(--color-text-secondary))]">{selectedCampaign.category}</p>
-                  </div>
-                  {getStatusBadge(selectedCampaign.status)}
-                </div>
-
-                <div>
-                  <h4 className="text-lg font-semibold text-[rgb(var(--color-text-primary))] mb-2">{selectedCampaign.title}</h4>
-                  <p className="text-[rgb(var(--color-text-secondary))]">{selectedCampaign.description}</p>
-                </div>
-
-                {/* Campaign Details */}
-                <div className="grid grid-cols-2 gap-4 p-6 bg-[rgb(var(--color-background-tertiary))] rounded-xl">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-green-100 dark:bg-green-900/30 rounded-lg flex items-center justify-center">
-                      <DollarSign className="w-5 h-5 text-green-600" />
-                    </div>
-                    <div>
-                      <p className="text-xs text-[rgb(var(--color-text-secondary))]">Budget</p>
-                      <p className="font-semibold text-[rgb(var(--color-text-primary))]">{selectedCampaign.budget}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-blue-100 dark:bg-blue-900/30 rounded-lg flex items-center justify-center">
-                      <Clock className="w-5 h-5 text-blue-600" />
-                    </div>
-                    <div>
-                      <p className="text-xs text-[rgb(var(--color-text-secondary))]">Duration</p>
-                      <p className="font-semibold text-[rgb(var(--color-text-primary))]">{selectedCampaign.duration}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-red-100 dark:bg-red-900/30 rounded-lg flex items-center justify-center">
-                      <MapPin className="w-5 h-5 text-red-600" />
-                    </div>
-                    <div>
-                      <p className="text-xs text-[rgb(var(--color-text-secondary))]">Location</p>
-                      <p className="font-semibold text-[rgb(var(--color-text-primary))]">{selectedCampaign.location}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-purple-100 dark:bg-purple-900/30 rounded-lg flex items-center justify-center">
-                      <Users className="w-5 h-5 text-purple-600" />
-                    </div>
-                    <div>
-                      <p className="text-xs text-[rgb(var(--color-text-secondary))]">Applicants</p>
-                      <p className="font-semibold text-[rgb(var(--color-text-primary))]">{selectedCampaign.applicants}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 col-span-2">
-                    <div className="w-10 h-10 bg-orange-100 dark:bg-orange-900/30 rounded-lg flex items-center justify-center">
-                      <Calendar className="w-5 h-5 text-orange-600" />
-                    </div>
-                    <div>
-                      <p className="text-xs text-[rgb(var(--color-text-secondary))]">Deadline</p>
-                      <p className="font-semibold text-[rgb(var(--color-text-primary))]">{new Date(selectedCampaign.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Platforms */}
-                <div>
-                  <h5 className="font-semibold text-[rgb(var(--color-text-primary))] mb-3">Platforms</h5>
-                  <div className="flex gap-3">
-                    {selectedCampaign.platform.map(platform => (
-                      <div key={platform} className="px-4 py-2 bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-light))] rounded-lg flex items-center gap-2">
-                        {getPlatformIcon(platform)}
-                        <span className="capitalize text-[rgb(var(--color-text-primary))]">{platform}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Requirements */}
-                <div>
-                  <h5 className="font-semibold text-[rgb(var(--color-text-primary))] mb-3">Requirements</h5>
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <Users className="w-4 h-4 text-blue-600" />
-                      <span className="text-sm text-[rgb(var(--color-text-secondary))]">Minimum Followers:</span>
-                      <span className="text-sm font-semibold text-[rgb(var(--color-text-primary))]">{selectedCampaign.requirements.minFollowers}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <TrendingUp className="w-4 h-4 text-green-600" />
-                      <span className="text-sm text-[rgb(var(--color-text-secondary))]">Engagement Rate:</span>
-                      <span className="text-sm font-semibold text-[rgb(var(--color-text-primary))]">{selectedCampaign.requirements.engagement}</span>
-                    </div>
-                    <div>
-                      <p className="text-sm text-[rgb(var(--color-text-secondary))] mb-2">Content Niches:</p>
-                      <div className="flex flex-wrap gap-2">
-                        {selectedCampaign.requirements.niche.map(niche => (
-                          <span key={niche} className="px-3 py-1 bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400 rounded-lg text-sm">
-                            {niche}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Action Buttons */}
-                <div className="flex gap-3 pt-4 border-t border-[rgb(var(--color-border-light))]">
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => {
-                      setShowDetailsModal(false);
-                      setShowApplicationModal(true);
-                    }}
-                    className="flex-1 py-3 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-xl hover:from-blue-700 hover:to-purple-700 transition-colors font-medium flex items-center justify-center gap-2"
-                  >
-                    <Send className="w-5 h-5" />
-                    Apply for this Campaign
-                  </motion.button>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <CampaignDetailsModal
+        isOpen={showDetailsModal}
+        campaign={selectedCampaign?.rawCampaign || selectedCampaign}
+        hasApplied={selectedCampaign ? appliedCampaignIds.includes(selectedCampaign.id) : false}
+        onClose={() => setShowDetailsModal(false)}
+        onApply={() => {
+          setShowDetailsModal(false);
+          setShowApplicationModal(true);
+        }}
+      />
 
       {/* Campaign Application Modal */}
       <AnimatePresence>
@@ -1302,7 +1965,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
                 <div className="space-y-4">
                   <div>
                     <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">
-                      Cover Letter <span className="text-red-500">*</span>
+                      Cover Letter <span className="text-xs font-normal text-[rgb(var(--color-text-tertiary))] ml-1">(Optional)</span>
                     </label>
                     <textarea
                       value={applicationData.coverLetter}
@@ -1315,7 +1978,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
 
                   <div>
                     <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">
-                      Proposed Content Strategy <span className="text-red-500">*</span>
+                      Proposed Content Strategy <span className="text-xs font-normal text-[rgb(var(--color-text-tertiary))] ml-1">(Optional)</span>
                     </label>
                     <textarea
                       value={applicationData.proposedContent}
@@ -1328,7 +1991,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
 
                   <div>
                     <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">
-                      Deliverables <span className="text-red-500">*</span>
+                      Deliverables <span className="text-xs font-normal text-[rgb(var(--color-text-tertiary))] ml-1">(Optional)</span>
                     </label>
                     <textarea
                       value={applicationData.deliverables}
@@ -1341,7 +2004,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
 
                   <div>
                     <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">
-                      Proposed Timeline
+                      Proposed Timeline <span className="text-xs font-normal text-[rgb(var(--color-text-tertiary))] ml-1">(Optional)</span>
                     </label>
                     <textarea
                       value={applicationData.timeline}
@@ -1354,7 +2017,7 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
 
                   <div>
                     <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">
-                      Social Media Links
+                      Social Media Links <span className="text-xs font-normal text-[rgb(var(--color-text-tertiary))] ml-1">(Optional)</span>
                     </label>
                     <textarea
                       value={applicationData.socialLinks}
@@ -1396,109 +2059,6 @@ export function InfluencerDashboard({ theme, toggleTheme }: InfluencerDashboardP
         )}
       </AnimatePresence>
 
-      {/* Notifications Panel */}
-      {showNotifications && (
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -10 }}
-          className="fixed top-20 right-4 w-96 bg-[rgb(var(--color-surface))] shadow-2xl rounded-2xl z-50 border border-[rgb(var(--color-border-light))] overflow-hidden"
-        >
-          <div className="p-4 border-b border-[rgb(var(--color-border-light))] bg-gradient-to-r from-blue-600 to-purple-600">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">
-                Notifications
-              </h3>
-              <button
-                onClick={() => setShowNotifications(false)}
-                className="p-1 hover:bg-white/20 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-white" />
-              </button>
-            </div>
-            {unreadCount > 0 && (
-              <p className="text-xs text-white/80 mt-1">
-                You have {unreadCount} unread notification{unreadCount > 1 ? 's' : ''}
-              </p>
-            )}
-          </div>
-          <div className="max-h-96 overflow-y-auto">
-            {notifications.map((notification) => (
-              <div
-                key={notification.id}
-                className={`p-4 border-b border-[rgb(var(--color-border-light))] hover:bg-[rgb(var(--color-background-secondary))] transition-colors cursor-pointer ${
-                  notification.unread ? 'bg-blue-50/50 dark:bg-blue-900/10' : ''
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
-                      notification.type === 'campaign' ? 'bg-blue-100 dark:bg-blue-900/30' :
-                      notification.type === 'application' ? 'bg-green-100 dark:bg-green-900/30' :
-                      notification.type === 'message' ? 'bg-purple-100 dark:bg-purple-900/30' :
-                      notification.type === 'payment' ? 'bg-yellow-100 dark:bg-yellow-900/30' :
-                      'bg-red-100 dark:bg-red-900/30'
-                    }`}
-                  >
-                    {notification.type === 'campaign' && <Briefcase className="w-5 h-5 text-blue-600 dark:text-blue-400" />}
-                    {notification.type === 'application' && <CheckCircle className="w-5 h-5 text-green-600 dark:text-green-400" />}
-                    {notification.type === 'message' && <MessageSquare className="w-5 h-5 text-purple-600 dark:text-purple-400" />}
-                    {notification.type === 'payment' && <DollarSign className="w-5 h-5 text-yellow-600 dark:text-yellow-400" />}
-                    {notification.type === 'deadline' && <Clock className="w-5 h-5 text-red-600 dark:text-red-400" />}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start justify-between gap-2">
-                      <h4 className="text-sm font-bold text-[rgb(var(--color-text-primary))]">
-                        {notification.title}
-                      </h4>
-                      {notification.unread && (
-                        <span className="w-2 h-2 bg-blue-600 rounded-full flex-shrink-0 mt-1"></span>
-                      )}
-                    </div>
-                    <p className="text-sm text-[rgb(var(--color-text-secondary))] mt-1 line-clamp-2">
-                      {notification.message}
-                    </p>
-                    <p className="text-xs text-[rgb(var(--color-text-tertiary))] mt-2">
-                      {notification.time}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="p-3 border-t border-[rgb(var(--color-border-light))] bg-[rgb(var(--color-background-secondary))]">
-            <button
-              onClick={() => {
-                window.history.pushState({}, '', '/influencer-notifications');
-                window.dispatchEvent(new PopStateEvent('popstate'));
-              }}
-              className="w-full text-sm text-blue-600 hover:text-blue-700 font-medium transition-colors"
-            >
-              View All Notifications
-            </button>
-          </div>
-        </motion.div>
-      )}
     </div>
-  );
-}
-
-function Send(props: { className: string }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={props.className}
-    >
-      <path d="m22 2-7 20-4-9-9-4Z" />
-      <path d="M22 2 11 13" />
-    </svg>
   );
 }

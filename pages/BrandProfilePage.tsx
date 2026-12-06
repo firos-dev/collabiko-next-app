@@ -2,7 +2,9 @@ import { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import { Edit, Save, X, Camera, Building2 } from "lucide-react";
 import { DashboardHeader } from "../components/DashboardHeader";
+import { BrandPageHeader } from "../components/BrandPageHeader";
 import { getMyBrandProfile, updateMyBrandProfile } from "../src/api/brands";
+import { ApiError } from "../src/api/http";
 
 interface BrandProfilePageProps {
   theme: "light" | "dark";
@@ -73,6 +75,7 @@ export function BrandProfilePage({
         setSavedProfile(p);
       })
       .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) return;
         setProfileError(
           (err instanceof Error ? err.message : null) ||
             "Failed to load profile",
@@ -103,7 +106,11 @@ export function BrandProfilePage({
       setProfile(p);
       setSavedProfile(p);
       setEditingProfile(false);
+      window.dispatchEvent(
+        new CustomEvent("collabiko_brand_profile_updated", { detail: updated }),
+      );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
       setProfileError(
         err instanceof Error ? err.message : "Failed to save profile",
       );
@@ -120,6 +127,7 @@ export function BrandProfilePage({
         toggleTheme={toggleTheme}
         userName={profile.brandName || "Brand"}
         userSubtitle="Brand Profile"
+        userLogo={profile.logoUrl || null}
         showBackButton
         onBackClick={() => {
           window.history.pushState({}, "", "/brand-home");
@@ -127,13 +135,18 @@ export function BrandProfilePage({
         }}
       />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8">
-        <div className="max-w-4xl mx-auto">
-          {profileError && (
-            <div className="mb-4 px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl text-red-700 dark:text-red-400 text-sm">
-              {profileError}
-            </div>
-          )}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8">
+        <BrandPageHeader
+          title="Brand Profile"
+          subtitle="Manage your brand identity, public profile, and company details"
+          activeTab="profile"
+        />
+
+        {profileError && (
+          <div className="mb-4 px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl text-red-700 dark:text-red-400 text-sm">
+            {profileError}
+          </div>
+        )}
 
           {profileLoading ? (
             <div className="text-center py-12 text-[rgb(var(--color-text-secondary))]">
@@ -305,58 +318,30 @@ export function BrandProfilePage({
                     <label className="block text-sm font-medium text-[rgb(var(--color-text-primary))] mb-2">
                       Industry
                     </label>
-                    <div className="flex flex-wrap gap-2">
-                      {profile.industry && (
-                        <span className="px-4 py-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded-lg flex items-center gap-2">
-                          {profile.industry}
-                          {editingProfile && (
-                            <button
-                              onClick={() =>
-                                setProfile((prev) => ({
-                                  ...prev,
-                                  industry: "",
-                                }))
-                              }
-                              className="hover:text-blue-900 dark:hover:text-blue-200"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          )}
-                        </span>
-                      )}
-                      {editingProfile && !profile.industry && (
-                        <select
-                          className="px-3 py-2 border-2 border-dashed border-[rgb(var(--color-border-light))] text-[rgb(var(--color-text-secondary))] rounded-lg bg-transparent focus:outline-none hover:border-blue-500 hover:text-blue-500 transition-colors text-sm"
-                          value=""
-                          onChange={(e) => {
-                            if (!e.target.value) return;
-                            setProfile((prev) => ({
-                              ...prev,
-                              industry: e.target.value,
-                            }));
-                          }}
-                        >
-                          <option value="">+ Select Industry</option>
-                          {INDUSTRIES.map((ind) => (
-                            <option key={ind} value={ind}>
-                              {ind}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      {!editingProfile && !profile.industry && (
-                        <p className="text-[rgb(var(--color-text-secondary))] text-sm">
-                          No industry set.
-                        </p>
-                      )}
-                    </div>
+                    <select
+                      value={profile.industry}
+                      onChange={(e) =>
+                        setProfile((prev) => ({
+                          ...prev,
+                          industry: e.target.value,
+                        }))
+                      }
+                      disabled={!editingProfile}
+                      className="w-full px-4 py-3.5 rounded-xl bg-[rgb(var(--color-background-primary))] border border-[rgb(var(--color-border-medium))] text-[rgb(var(--color-text-primary))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--color-primary))] transition-all text-base disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <option value="">Select Industry</option>
+                      {INDUSTRIES.map((ind) => (
+                        <option key={ind} value={ind}>
+                          {ind}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>
             </div>
           )}
-        </div>
-      </div>
+      </main>
     </div>
   );
 }

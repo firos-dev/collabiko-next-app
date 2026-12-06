@@ -1,4 +1,4 @@
-import { getToken } from './auth-storage';
+import { getToken, clearAuth, setSessionExpiredNotice, setSessionExpiredRestorePath } from './auth-storage';
 
 export type ApiErrorBody = unknown;
 
@@ -83,6 +83,26 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   const body = await readResponseBody(res);
   if (!res.ok) {
     const message = extractErrorMessage(body) ?? `Request failed (${res.status})`;
+
+    if (res.status === 401 && !skipAuth) {
+      setSessionExpiredNotice();
+      clearAuth();
+
+      if (typeof window !== 'undefined') {
+        const currentPath = window.location.pathname + window.location.search;
+        const isAuthRoute =
+          currentPath.startsWith('/auth') ||
+          currentPath.startsWith('/login') ||
+          currentPath.startsWith('/register');
+
+        if (!isAuthRoute) {
+          setSessionExpiredRestorePath(currentPath);
+          window.history.pushState({}, '', '/auth');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
+      }
+    }
+
     throw new ApiError(message, res.status, body);
   }
 

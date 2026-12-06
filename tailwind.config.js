@@ -51,7 +51,7 @@ export default {
         sm: "calc(var(--radius) - 4px)",
       },
       fontFamily: {
-        sans: ['Century Gothic', 'Poppins', 'system-ui', 'sans-serif'],
+        sans: ['Poppins', 'Century Gothic', 'system-ui', 'sans-serif'],
       },
     },
   },

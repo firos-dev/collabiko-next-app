@@ -2,9 +2,12 @@ import { apiFetch } from './http';
 
 export interface ApiNotification {
   id: string;
+  userId?: string;
   type: string;
   title: string;
   message: string;
+  relatedEntityType?: string | null;
+  relatedEntityId?: string | null;
   readAt: string | null;
   createdAt: string;
 }

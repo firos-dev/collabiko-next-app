@@ -1,13 +1,14 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  ArrowLeft, MapPin, Users, Instagram, Youtube, Twitter, Facebook, 
+  ArrowLeft, MapPin, Users,
   Star, Heart, CheckCircle, Target,
   Send, MessageCircle as MessageCircleIcon, Share2, X, Phone, Mail
 } from 'lucide-react';
 import { getInfluencer, type ApiInfluencer } from '../src/api/influencers';
 import { sendMessage } from '../src/api/messages';
 import { ApiError } from '../src/api/http';
+import { SOCIAL_PLATFORMS, PlatformIcon, getPlatformConfig, normalizePlatformName } from '../src/constants/platforms';
 import { 
   ResponsiveContainer, 
   AreaChart, 
@@ -29,45 +30,15 @@ interface InfluencerProfileProps {
   toggleTheme: () => void;
 }
 
-// Mock data
-const platformStats = [
-  {
-    name: 'Instagram',
-    icon: Instagram,
-    color: '#E4405F',
-    followers: '250K',
-    engagement: '9.2%',
-    avgLikes: '23K',
-    avgComments: '1.2K'
-  },
-  {
-    name: 'YouTube',
-    icon: Youtube,
-    color: '#FF0000',
-    followers: '120K',
-    engagement: '7.8%',
-    avgLikes: '9.4K',
-    avgComments: '890'
-  },
-  {
-    name: 'Twitter',
-    icon: Twitter,
-    color: '#1DA1F2',
-    followers: '50K',
-    engagement: '6.5%',
-    avgLikes: '3.2K',
-    avgComments: '450'
-  },
-  {
-    name: 'Facebook',
-    icon: Facebook,
-    color: '#4267B2',
-    followers: '30K',
-    engagement: '5.2%',
-    avgLikes: '1.5K',
-    avgComments: '230'
-  }
-];
+// Mock/Default platform statistics based on the common social media platforms
+const defaultPlatformStats = SOCIAL_PLATFORMS.map((p) => ({
+  name: p.name,
+  color: p.color,
+  followers: p.sampleStats?.followers || '—',
+  engagement: p.sampleStats?.engagement || '—',
+  avgLikes: p.sampleStats?.avgLikes || '—',
+  avgComments: p.sampleStats?.avgComments || '—',
+}));
 
 const followersGrowthData = [
   { month: 'Jul', followers: 380000 },
@@ -436,7 +407,20 @@ export function InfluencerProfile(_props: InfluencerProfileProps) {
                     Platform Statistics
                   </h2>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                    {platformStats.map((platform) => (
+                    {(influencer?.platforms && influencer.platforms.length > 0
+                      ? influencer.platforms.map((p) => {
+                          const cfg = getPlatformConfig(p.platform);
+                          return {
+                            name: cfg ? cfg.name : normalizePlatformName(p.platform),
+                            color: cfg?.color || '#3B82F6',
+                            followers: p.followers || cfg?.sampleStats?.followers || '—',
+                            engagement: p.engagementRate ? `${p.engagementRate}%` : (cfg?.sampleStats?.engagement || '—'),
+                            avgLikes: (p as any).avgLikes || cfg?.sampleStats?.avgLikes || '—',
+                            avgComments: (p as any).avgComments || cfg?.sampleStats?.avgComments || '—',
+                          };
+                        })
+                      : defaultPlatformStats
+                    ).map((platform) => (
                       <motion.div
                         key={platform.name}
                         whileHover={{ scale: 1.05 }}
@@ -447,7 +431,7 @@ export function InfluencerProfile(_props: InfluencerProfileProps) {
                             className="w-12 h-12 rounded-xl flex items-center justify-center"
                             style={{ backgroundColor: `${platform.color}20`, color: platform.color }}
                           >
-                            <platform.icon className="w-6 h-6" />
+                            <PlatformIcon name={platform.name} className="w-6 h-6" />
                           </div>
                           <div className="font-bold text-[rgb(var(--color-text-primary))]">
                             {platform.name}

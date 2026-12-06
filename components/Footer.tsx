@@ -1,5 +1,6 @@
 import { Mail, Heart } from 'lucide-react';
 import logo from '../assets/Logo.png';
+import { SOCIAL_PLATFORMS, PlatformIcon } from '../src/constants/platforms';
 
 export function Footer() {
   const footerLinks = {
@@ -29,13 +30,6 @@ export function Footer() {
     ],
   };
 
-  const socialLinks = [
-    { name: 'Twitter', url: '#twitter', icon: 'T' },
-    { name: 'LinkedIn', url: '#linkedin', icon: 'L' },
-    { name: 'Instagram', url: '#instagram', icon: 'I' },
-    { name: 'Facebook', url: '#facebook', icon: 'F' },
-  ];
-
   return (
     <footer className="bg-[rgb(var(--color-background-primary))] border-t border-[rgb(var(--color-border-light))]">
       <div className="max-w-[1440px] mx-auto px-6 lg:px-12">
@@ -57,15 +51,16 @@ export function Footer() {
             </p>
             
             {/* Social Links */}
-            <div className="flex gap-3">
-              {socialLinks.map((social) => (
+            <div className="flex flex-wrap gap-2.5 max-w-sm">
+              {SOCIAL_PLATFORMS.map((platform) => (
                 <a
-                  key={social.name}
-                  href={social.url}
-                  className="w-10 h-10 rounded-xl bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-medium))] flex items-center justify-center hover:border-[rgb(var(--color-primary))] hover:bg-gradient-to-br hover:from-blue-500 hover:to-purple-600 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
-                  aria-label={social.name}
+                  key={platform.id}
+                  href={`#${platform.id}`}
+                  className="w-9 h-9 rounded-xl bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-medium))] flex items-center justify-center text-[rgb(var(--color-text-secondary))] hover:border-[rgb(var(--color-primary))] hover:bg-gradient-to-br hover:from-blue-500 hover:to-purple-600 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
+                  aria-label={platform.name}
+                  title={platform.name}
                 >
-                  <span className="text-sm font-bold">{social.icon}</span>
+                  <PlatformIcon name={platform.id} className="w-4 h-4" />
                 </a>
               ))}
             </div>

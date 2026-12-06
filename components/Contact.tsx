@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Mail, Phone, MapPin, Send, CheckCircle2 } from 'lucide-react';
 import { submitContact } from '../src/api/contact';
 import { ApiError } from '../src/api/http';
+import { SOCIAL_PLATFORMS, PlatformIcon } from '../src/constants/platforms';
 
 export function Contact() {
   const [formData, setFormData] = useState({
@@ -197,15 +198,16 @@ export function Contact() {
             <div className="card">
               <h3 className="text-2xl mb-6">Follow Us</h3>
               
-              <div className="flex gap-4">
-                {['Twitter', 'LinkedIn', 'Instagram', 'Facebook'].map((platform) => (
+              <div className="flex flex-wrap gap-3">
+                {SOCIAL_PLATFORMS.map((platform) => (
                   <a
-                    key={platform}
-                    href={`#${platform.toLowerCase()}`}
-                    className="w-12 h-12 rounded-xl bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-medium))] flex items-center justify-center hover:border-[rgb(var(--color-primary))] hover:bg-gradient-to-br hover:from-blue-500 hover:to-purple-600 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
-                    aria-label={platform}
+                    key={platform.id}
+                    href={`#${platform.id}`}
+                    className="w-11 h-11 rounded-xl bg-[rgb(var(--color-background-tertiary))] border border-[rgb(var(--color-border-medium))] flex items-center justify-center text-[rgb(var(--color-text-secondary))] hover:border-[rgb(var(--color-primary))] hover:bg-gradient-to-br hover:from-blue-500 hover:to-purple-600 hover:text-white transition-all duration-200 hover:-translate-y-0.5"
+                    aria-label={platform.name}
+                    title={platform.name}
                   >
-                    <span className="text-sm font-bold">{platform[0]}</span>
+                    <PlatformIcon name={platform.id} className="w-5 h-5" />
                   </a>
                 ))}
               </div>

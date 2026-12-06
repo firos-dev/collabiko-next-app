@@ -11,10 +11,12 @@ import {
   DollarSign,
   Clock,
   CheckCircle,
-  Circle,
 } from 'lucide-react';
 import { DashboardHeader } from '../components/DashboardHeader';
-import { listNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification as deleteNotificationApi } from '../src/api/notifications';
+import {
+  useNotifications,
+  formatNotificationTime,
+} from '../src/context/NotificationContext';
 
 interface NotificationsPageProps {
   theme: 'light' | 'dark';
@@ -33,26 +35,30 @@ interface Notification {
 }
 
 export function NotificationsPage({ theme, toggleTheme, userType }: NotificationsPageProps) {
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    notifications: contextNotifications,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    deleteNotification,
+    loading,
+    refreshNotifications,
+  } = useNotifications();
 
   useEffect(() => {
-    listNotifications()
-      .then((res) => {
-        const items = (res.items || []).map((n: { id: string; type: string; title: string; message: string; createdAt?: string; readAt?: string | null }) => ({
-          id: n.id,
-          type: n.type,
-          title: n.title,
-          message: n.message,
-          time: n.createdAt ? new Date(n.createdAt).toLocaleString() : '',
-          unread: !n.readAt,
-          date: n.createdAt ? new Date(n.createdAt).toISOString().slice(0, 10) : '',
-        }));
-        setNotifications(items);
-      })
-      .catch(() => setNotifications([]))
-      .finally(() => setLoading(false));
-  }, [userType]);
+    refreshNotifications();
+  }, [userType, refreshNotifications]);
+
+  const notifications: Notification[] = contextNotifications.map((n) => ({
+    id: n.id,
+    type: n.type,
+    title: n.title,
+    message: n.message,
+    time: formatNotificationTime(n.createdAt),
+    unread: !n.readAt,
+    date: n.createdAt ? new Date(n.createdAt).toISOString().slice(0, 10) : '',
+  }));
+
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'unread' | 'read'>('all');
@@ -73,39 +79,6 @@ export function NotificationsPage({ theme, toggleTheme, userType }: Notification
 
     return matchesSearch && matchesType && matchesStatus;
   });
-
-  const unreadCount = notifications.filter((n) => n.unread).length;
-
-  const markAsRead = async (id: string) => {
-    try {
-      await markNotificationRead(id);
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
-    } catch {
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
-    }
-  };
-
-  const markAsUnread = (id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: true } : n)));
-  };
-
-  const markAllAsRead = async () => {
-    try {
-      await markAllNotificationsRead();
-      setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-    } catch {
-      setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-    }
-  };
-
-  const deleteNotification = async (id: string) => {
-    try {
-      await deleteNotificationApi(id);
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-    } catch {
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-    }
-  };
 
   const getNotificationIcon = (type: string) => {
     switch (type) {
@@ -309,7 +282,7 @@ export function NotificationsPage({ theme, toggleTheme, userType }: Notification
 
                   {/* Actions */}
                   <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {notification.unread ? (
+                    {notification.unread && (
                       <motion.button
                         onClick={() => markAsRead(notification.id)}
                         className="p-2 hover:bg-[rgb(var(--color-background-secondary))] rounded-lg transition-colors"
@@ -318,16 +291,6 @@ export function NotificationsPage({ theme, toggleTheme, userType }: Notification
                         title="Mark as read"
                       >
                         <CheckCircle className="w-5 h-5 text-green-600" />
-                      </motion.button>
-                    ) : (
-                      <motion.button
-                        onClick={() => markAsUnread(notification.id)}
-                        className="p-2 hover:bg-[rgb(var(--color-background-secondary))] rounded-lg transition-colors"
-                        whileHover={{ scale: 1.1 }}
-                        whileTap={{ scale: 0.9 }}
-                        title="Mark as unread"
-                      >
-                        <Circle className="w-5 h-5 text-blue-600" />
                       </motion.button>
                     )}
                     <motion.button

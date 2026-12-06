@@ -1,6 +1,13 @@
 import { useState, useEffect } from 'react';
 import { GoogleOAuthProvider } from '@react-oauth/google';
-import { isAuthenticated, getUserType, INTENDED_PATH_KEY } from './src/api/auth-storage';
+import {
+  isAuthenticated,
+  getUserType,
+  isTokenValid,
+  clearAuth,
+  setSessionExpiredNotice,
+  setSessionExpiredRestorePath,
+} from './src/api/auth-storage';
 import { getAccess, dashboardForUserType, ROUTE_ACCESS } from './src/routing';
 import { Header } from './components/Header';
 import { Hero } from './components/Hero';
@@ -13,7 +20,6 @@ import { AboutPage } from './pages/AboutPage';
 import { TestimonialsPage } from './pages/TestimonialsPage';
 import { AuthPage } from './pages/AuthPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { BrandDashboard } from './pages/BrandDashboard';
 import { BrandHomePage } from './pages/BrandHomePage';
 import { SearchInfluencers } from './pages/SearchInfluencers';
 import { CreateCampaign } from './pages/CreateCampaign';
@@ -21,16 +27,14 @@ import { InfluencerProfile } from './pages/InfluencerProfile';
 import { InfluencerDashboard } from './pages/InfluencerDashboard';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { BrandProfilePage } from './pages/BrandProfilePage';
+import { NotificationProvider } from './src/context/NotificationContext';
+import { AuthRoleNoticeToast } from './components/AuthRoleNoticeToast';
 
-// --- sessionStorage helpers (safe: silently ignore if storage is blocked) ---
-function safeSessionSet(key: string, value: string): void {
-  try { sessionStorage.setItem(key, value); } catch { /* ignore */ }
-}
 
 type PageName =
   | 'home' | 'blog' | 'about' | 'testimonials'
   | 'auth' | 'forgot-password'
-  | 'brand-dashboard' | 'search-influencers' | 'create-campaign' | 'influencer-profile'
+  | 'search-influencers' | 'create-campaign' | 'edit-campaign' | 'influencer-profile'
   | 'brand-home' | 'brand-profile'
   | 'influencer-dashboard' | 'brand-notifications' | 'influencer-notifications';
 
@@ -41,9 +45,10 @@ function pathToPage(path: string): PageName {
   if (path === '/testimonials') return 'testimonials';
   if (path === '/auth' || path === '/login' || path === '/register') return 'auth';
   if (path === '/forgot-password') return 'forgot-password';
-  if (path === '/brand-dashboard') return 'brand-dashboard';
+  if (path === '/brand-dashboard') return 'brand-home';
   if (path === '/search-influencers') return 'search-influencers';
   if (path === '/create-campaign') return 'create-campaign';
+  if (path.startsWith('/edit-campaign')) return 'edit-campaign';
   if (path === '/brand-home') return 'brand-home';
   if (path === '/brand-profile') return 'brand-profile';
   if (path.startsWith('/influencer-profile')) return 'influencer-profile';
@@ -58,13 +63,16 @@ function pathToPage(path: string): PageName {
  * Does NOT perform navigation — caller handles it.
  */
 function resolveRoute(path: string): string | null {
+  if (path === '/brand-dashboard') {
+    return '/brand-home';
+  }
+
   const access = getAccess(path);
   const isAuth = isAuthenticated();
   const userType = getUserType();
 
   if (isAuth && userType === null) {
     if (access === 'brand-only' || access === 'influencer-only') {
-      safeSessionSet(INTENDED_PATH_KEY, path);
       return '/auth';
     }
   }
@@ -77,7 +85,6 @@ function resolveRoute(path: string): string | null {
   if (access === 'public') return null;
 
   if (!isAuth) {
-    safeSessionSet(INTENDED_PATH_KEY, path);
     return '/auth';
   }
   if (
@@ -140,11 +147,14 @@ export default function App() {
         // Only handle internal links
         const isKnownPath =
           knownPaths.has(url.pathname) ||
-          url.pathname.startsWith('/influencer-profile');
+          url.pathname.startsWith('/influencer-profile') ||
+          url.pathname.startsWith('/edit-campaign');
         if (url.origin === window.location.origin && isKnownPath) {
           e.preventDefault();
-          if (url.pathname !== window.location.pathname) {
-            window.history.pushState({}, '', url.pathname);
+          const targetUrl = url.pathname + url.search;
+          const currentUrl = window.location.pathname + window.location.search;
+          if (targetUrl !== currentUrl) {
+            window.history.pushState({}, '', targetUrl);
             handleNavigation();
             window.scrollTo(0, 0);
           }
@@ -154,8 +164,38 @@ export default function App() {
 
     document.addEventListener('click', handleClick);
 
+    // Re-validate auth on window focus, tab visibility change, or idle check
+    const handleRevalidation = () => {
+      const currentPath = window.location.pathname + window.location.search;
+      const access = getAccess(window.location.pathname);
+      if (access === 'brand-only' || access === 'influencer-only') {
+        const rawToken = localStorage.getItem('collabiko_access_token');
+        if (rawToken && !isTokenValid(rawToken)) {
+          // Token expired while the user was on this protected page!
+          setSessionExpiredRestorePath(currentPath);
+          setSessionExpiredNotice('Your session has expired. Please sign in again.');
+          clearAuth();
+          handleNavigation();
+        } else if (!isAuthenticated()) {
+          handleNavigation();
+        }
+      }
+    };
+
+    window.addEventListener('focus', handleRevalidation);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        handleRevalidation();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const idleCheckInterval = window.setInterval(handleRevalidation, 15000);
+
     return () => {
+      window.clearInterval(idleCheckInterval);
       window.removeEventListener('popstate', handleNavigation);
+      window.removeEventListener('focus', handleRevalidation);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('click', handleClick);
     };
   }, []);
@@ -167,78 +207,86 @@ export default function App() {
     localStorage.setItem('theme', newTheme);
   };
 
-  // Render the appropriate page
-  if (currentPage === 'blog') {
-    return <BlogPage theme={theme} toggleTheme={toggleTheme} />;
-  }
+  const renderCurrentPage = () => {
+    if (currentPage === 'blog') {
+      return <BlogPage theme={theme} toggleTheme={toggleTheme} />;
+    }
 
-  if (currentPage === 'about') {
-    return <AboutPage theme={theme} toggleTheme={toggleTheme} />;
-  }
+    if (currentPage === 'about') {
+      return <AboutPage theme={theme} toggleTheme={toggleTheme} />;
+    }
 
-  if (currentPage === 'testimonials') {
-    return <TestimonialsPage theme={theme} toggleTheme={toggleTheme} />;
-  }
+    if (currentPage === 'testimonials') {
+      return <TestimonialsPage theme={theme} toggleTheme={toggleTheme} />;
+    }
 
-  if (currentPage === 'auth') {
-    const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
+    if (currentPage === 'auth') {
+      const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
+      return (
+        <GoogleOAuthProvider clientId={googleClientId}>
+          <AuthPage />
+        </GoogleOAuthProvider>
+      );
+    }
+
+    if (currentPage === 'forgot-password') {
+      return <ForgotPasswordPage />;
+    }
+
+    if (currentPage === 'brand-home') {
+      return <BrandHomePage theme={theme} toggleTheme={toggleTheme} />;
+    }
+
+    if (currentPage === 'brand-profile') {
+      return <BrandProfilePage theme={theme} toggleTheme={toggleTheme} />;
+    }
+
+    if (currentPage === 'search-influencers') {
+      return <SearchInfluencers theme={theme} toggleTheme={toggleTheme} />;
+    }
+
+    if (currentPage === 'create-campaign') {
+      return <CreateCampaign theme={theme} toggleTheme={toggleTheme} />;
+    }
+
+    if (currentPage === 'edit-campaign') {
+      return <CreateCampaign theme={theme} toggleTheme={toggleTheme} isEditMode={true} />;
+    }
+
+    if (currentPage === 'influencer-profile') {
+      return <InfluencerProfile theme={theme} toggleTheme={toggleTheme} />;
+    }
+
+    if (currentPage === 'influencer-dashboard') {
+      return <InfluencerDashboard theme={theme} toggleTheme={toggleTheme} />;
+    }
+
+    if (currentPage === 'brand-notifications') {
+      return <NotificationsPage theme={theme} toggleTheme={toggleTheme} userType="brand" />;
+    }
+
+    if (currentPage === 'influencer-notifications') {
+      return <NotificationsPage theme={theme} toggleTheme={toggleTheme} userType="influencer" />;
+    }
+
     return (
-      <GoogleOAuthProvider clientId={googleClientId}>
-        <AuthPage />
-      </GoogleOAuthProvider>
+      <div className="min-h-screen bg-[rgb(var(--color-background-primary))] transition-colors duration-300">
+        <Header theme={theme} toggleTheme={toggleTheme} />
+        <main>
+          <Hero />
+          <About />
+          <Testimonials />
+          <Contact />
+        </main>
+        <Footer />
+      </div>
     );
-  }
-
-  if (currentPage === 'forgot-password') {
-    return <ForgotPasswordPage />;
-  }
-
-  if (currentPage === 'brand-dashboard') {
-    return <BrandDashboard theme={theme} toggleTheme={toggleTheme} />;
-  }
-
-  if (currentPage === 'brand-home') {
-    return <BrandHomePage theme={theme} toggleTheme={toggleTheme} />;
-  }
-
-  if (currentPage === 'brand-profile') {
-    return <BrandProfilePage theme={theme} toggleTheme={toggleTheme} />;
-  }
-
-  if (currentPage === 'search-influencers') {
-    return <SearchInfluencers theme={theme} toggleTheme={toggleTheme} />;
-  }
-
-  if (currentPage === 'create-campaign') {
-    return <CreateCampaign theme={theme} toggleTheme={toggleTheme} />;
-  }
-
-  if (currentPage === 'influencer-profile') {
-    return <InfluencerProfile theme={theme} toggleTheme={toggleTheme} />;
-  }
-
-  if (currentPage === 'influencer-dashboard') {
-    return <InfluencerDashboard theme={theme} toggleTheme={toggleTheme} />;
-  }
-
-  if (currentPage === 'brand-notifications') {
-    return <NotificationsPage theme={theme} toggleTheme={toggleTheme} userType="brand" />;
-  }
-
-  if (currentPage === 'influencer-notifications') {
-    return <NotificationsPage theme={theme} toggleTheme={toggleTheme} userType="influencer" />;
-  }
+  };
 
   return (
-    <div className="min-h-screen bg-[rgb(var(--color-background-primary))] transition-colors duration-300">
-      <Header theme={theme} toggleTheme={toggleTheme} />
-      <main>
-        <Hero />
-        <About />
-        <Testimonials />
-        <Contact />
-      </main>
-      <Footer />
-    </div>
+    <NotificationProvider>
+      <AuthRoleNoticeToast />
+      {renderCurrentPage()}
+    </NotificationProvider>
   );
 }

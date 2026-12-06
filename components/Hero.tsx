@@ -6,7 +6,7 @@ export function Hero() {
     <section id="home" className="relative pt-32 pb-20 lg:pt-40 lg:pb-32 overflow-hidden">
       {/* Background Gradient Mesh */}
       <div className="absolute inset-0 gradient-mesh opacity-50" />
-      
+
       <div className="max-w-[1440px] mx-auto px-6 lg:px-12 relative z-10">
         <div className="grid lg:grid-cols-2 gap-12 items-center">
           {/* Left Content */}
@@ -17,18 +17,18 @@ export function Hero() {
                 Join 10,000+ Active Collaborations
               </span>
             </div>
-            
+
             <h1 className="text-5xl lg:text-6xl xl:text-7xl mb-6">
               Connect Brands with
               <span className="block mt-2 bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent">
                 Influencers
               </span>
             </h1>
-            
+
             <p className="text-lg lg:text-xl text-[rgb(var(--color-text-secondary))] mb-8 max-w-xl">
               Collabiko bridges the gap between brands seeking authentic promotion and influencers looking for meaningful partnerships. Start collaborating today.
             </p>
-            
+
             {/* CTA Buttons */}
             <div className="flex flex-col sm:flex-row gap-4 mb-8">
               <a
@@ -39,9 +39,9 @@ export function Hero() {
                 Register as Influencer
                 <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
               </a>
-              
+
               <a
-                href="/brand-dashboard"
+                href="/brand-home"
                 className="group inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 text-white font-bold shadow-xl hover:shadow-2xl hover:from-blue-700 hover:to-purple-700 transition-all duration-200 hover:-translate-y-0.5"
               >
                 <Building2 className="w-5 h-5" />
@@ -50,7 +50,7 @@ export function Hero() {
               </a>
             </div>
           </div>
-          
+
           {/* Right Image */}
           <div className="relative animate-slide-up hidden lg:block">
             <div className="relative">
@@ -59,7 +59,7 @@ export function Hero() {
                 alt="Brand and influencer collaboration"
                 className="w-full h-auto object-cover"
               />
-              
+
               {/* Floating Cards */}
               <div className="absolute top-8 right-8 glass p-4 rounded-xl shadow-xl animate-fade-in hidden lg:block">
                 <div className="flex items-center gap-3">
@@ -72,7 +72,7 @@ export function Hero() {
                   </div>
                 </div>
               </div>
-              
+
               <div className="absolute bottom-8 left-8 glass p-4 rounded-xl shadow-xl animate-fade-in hidden lg:block">
                 <div className="flex items-center gap-2 mb-2">
                   <div className="flex -space-x-2">
